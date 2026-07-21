@@ -1,0 +1,117 @@
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../models/level.dart';
+import '../models/snake_skin.dart';
+import '../models/snake_view.dart';
+
+/// ============================================================================
+/// SETTINGS STORE — глобальные настройки и их сохранение между запусками
+/// ============================================================================
+///
+/// Единая точка правды для выбора расцветки, вида камеры, прогресса уровней и
+/// флага обучалки. Значения — [ValueNotifier], на которые подписаны меню,
+/// настройки и игра; изменения автоматически пишутся в shared_preferences.
+
+/// Выбранная расцветка змейки (индекс в [kSnakeSkins]) — общая для меню,
+/// настроек и игры. Значение [kCustomIndex] означает «свой цвет» ([gCustomHsv]).
+final ValueNotifier<int> gSkinIndex = ValueNotifier<int>(0);
+
+/// Произвольный базовый цвет змейки (HSV) — когда выбран пункт «Свой цвет».
+final ValueNotifier<HSVColor> gCustomHsv =
+    ValueNotifier<HSVColor>(const HSVColor.fromAHSV(1, 190, 0.62, 0.86));
+
+/// Вид камеры по умолчанию (выбирается в настройках, применяется при старте
+/// партии; клавиша V меняет вид вживую внутри партии).
+final ValueNotifier<SnakeView> gView =
+    ValueNotifier<SnakeView>(SnakeView.thirdPerson);
+
+/// Прогресс режима «Уровни»: индекс первого НЕпройденного уровня.
+final ValueNotifier<int> gLevelProgress = ValueNotifier<int>(0);
+
+/// Показана ли обучалка управлению (первый запуск — false).
+bool gTutorialSeen = false;
+
+/// Индекс пункта «Свой цвет» (сразу после всех пресетов).
+final int kCustomIndex = kSnakeSkins.length;
+
+/// Расцветка из базового HSV: тело — сам цвет, тёмные «кольца» и голова — те же
+/// тон/насыщенность с пониженной яркостью (когерентная схема, как у пресетов).
+SnakeSkin skinFromHsv(HSVColor base) {
+  Color shade(double valueMul, double satBoost) => base
+      .withValue((base.value * valueMul).clamp(0.0, 1.0))
+      .withSaturation((base.saturation * satBoost).clamp(0.0, 1.0))
+      .toColor();
+  return SnakeSkin(
+    name: 'Свой',
+    bodyLight: base.toColor(),
+    bodyDark: shade(0.72, 1.08),
+    head: shade(0.55, 1.12),
+  );
+}
+
+/// Активная расцветка: выбранный пресет или произвольная (HSV).
+SnakeSkin currentSkin() => gSkinIndex.value == kCustomIndex
+    ? skinFromHsv(gCustomHsv.value)
+    : kSnakeSkins[gSkinIndex.value.clamp(0, kSnakeSkins.length - 1)];
+
+// ── Сохранение выбора между запусками (shared_preferences) ──────────────────
+
+SharedPreferences? _prefs;
+const String _kPrefIndex = 'skinIndex';
+const String _kPrefHue = 'customHue';
+const String _kPrefSat = 'customSat';
+const String _kPrefVal = 'customVal';
+const String _kPrefView = 'viewMode';
+const String _kPrefLevel = 'levelProgress';
+const String _kPrefTutorial = 'tutorialSeen';
+
+/// Загружает сохранённые настройки и подписывает автосохранение на изменения.
+/// Вызывается один раз в [main] (в фоне — не блокирует первый кадр).
+Future<void> loadSettings() async {
+  try {
+    final p = await SharedPreferences.getInstance();
+    _prefs = p;
+    final idx = p.getInt(_kPrefIndex);
+    if (idx != null && idx >= 0 && idx <= kCustomIndex) gSkinIndex.value = idx;
+    final h = p.getDouble(_kPrefHue);
+    final s = p.getDouble(_kPrefSat);
+    final v = p.getDouble(_kPrefVal);
+    if (h != null && s != null && v != null) {
+      gCustomHsv.value = HSVColor.fromAHSV(
+          1, h.clamp(0.0, 359.9), s.clamp(0.0, 1.0), v.clamp(0.0, 1.0));
+    }
+    final vm = p.getInt(_kPrefView);
+    if (vm != null && vm >= 0 && vm < SnakeView.values.length) {
+      gView.value = SnakeView.values[vm];
+    }
+    final lp = p.getInt(_kPrefLevel);
+    if (lp != null) gLevelProgress.value = lp.clamp(0, kLevels.length);
+    gTutorialSeen = p.getBool(_kPrefTutorial) ?? false;
+  } catch (_) {
+    // Prefs недоступны — играем с дефолтами, без сохранения.
+  }
+  // Автосохранение при любом изменении выбора/цвета/вида/прогресса.
+  gSkinIndex.addListener(_save);
+  gCustomHsv.addListener(_save);
+  gView.addListener(_save);
+  gLevelProgress.addListener(_save);
+}
+
+void _save() {
+  final p = _prefs;
+  if (p == null) return;
+  p.setInt(_kPrefIndex, gSkinIndex.value);
+  final hsv = gCustomHsv.value;
+  p.setDouble(_kPrefHue, hsv.hue);
+  p.setDouble(_kPrefSat, hsv.saturation);
+  p.setDouble(_kPrefVal, hsv.value);
+  p.setInt(_kPrefView, gView.value.index);
+  p.setInt(_kPrefLevel, gLevelProgress.value);
+}
+
+/// Отмечает обучалку пройденной (после первого показа).
+void markTutorialSeen() {
+  gTutorialSeen = true;
+  _prefs?.setBool(_kPrefTutorial, true);
+}
