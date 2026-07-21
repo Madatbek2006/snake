@@ -1,0 +1,1130 @@
+import 'dart:math' as math;
+import 'dart:ui' show Color, FilterQuality;
+
+import 'package:flutter/foundation.dart' show ValueNotifier;
+import 'package:flutter/services.dart'
+    show LogicalKeyboardKey, KeyEvent, KeyDownEvent;
+import 'package:flutter/widgets.dart' show KeyEventResult;
+import 'package:tiny3d/audio/audio3d.dart';
+import 'package:tiny3d/audio/audioplayers_backend.dart';
+import 'package:tiny3d/build/material.dart';
+import 'package:tiny3d/build/object3d.dart';
+import 'package:tiny3d/build/primitives.dart';
+import 'package:tiny3d/build/scene_builder.dart';
+import 'package:tiny3d/camera3d.dart';
+import 'package:tiny3d/engine3d.dart';
+import 'package:tiny3d/math/transform3d.dart';
+import 'package:tiny3d/render/cpu_texture.dart';
+import 'package:tiny3d/render/mesh.dart';
+import 'package:tiny3d/render/renderer3d.dart' show ShadingMode;
+import 'package:tiny3d/settings/graphics_settings.dart';
+import 'package:tiny3d/systems/particles3d.dart';
+import 'package:tiny3d/world/game_object.dart';
+import 'package:vector_math/vector_math_64.dart';
+
+import '../models/cell.dart';
+import '../models/level.dart';
+import '../models/snake_skin.dart';
+import '../models/snake_view.dart';
+import 'arena_builder.dart';
+import 'snake_geometry.dart';
+
+/// ============================================================================
+/// SNAKE 3D — классическая «змейка», построенная поверх движка tiny3d
+/// ============================================================================
+///
+/// Змейка ползёт по клеткам арены (размер и ФОРМА поля — у уровня свои:
+/// прямоугольники, Г-образные, кресты…), ест яблоки и растёт.
+/// Проигрыш — удар в стену (край сетки) или в собственное тело.
+///
+/// Две камеры (клавиша **V**):
+///   • 3-е лицо — камера позади и выше головы, видно всю арену и тело;
+///   • 1-е лицо — камера в «глазах» головы, смотрим вдоль движения.
+///
+/// Управление — ОТНОСИТЕЛЬНОЕ (руль): ←/A — поворот налево, →/D — направо.
+/// Так одна схема одинаково работает в обоих видах: камера всегда развёрнута
+/// по ходу движения, «лево/право» на экране совпадает с поворотом змейки.
+///
+/// Движение — дискретное по клеткам с шагом [_stepInterval], но визуально
+/// каждый сегмент ПЛАВНО скользит из прошлой клетки в текущую (интерполяция по
+/// `t`), поэтому змейка не «телепортируется», а ползёт.
+class SnakeGame extends Engine3D {
+  SnakeGame({
+    SnakeSkin? skin,
+    SnakeView view = SnakeView.thirdPerson,
+    this.level,
+    this.demo = false,
+    SnakeView demoView = SnakeView.topDown,
+    this.demoArena = false,
+  })  : skin = skin ?? kSnakeSkins.first,
+        _initialView = view,
+        _demoView = demoView,
+        super(graphics: _graphicsFor(level, demo, demoArena));
+
+  /// Выбранная в настройках расцветка змейки.
+  final SnakeSkin skin;
+
+  /// Уровень режима «Уровни» (ландшафт/препятствия/цель). null — классика.
+  final SnakeLevel? level;
+
+  /// Начальный вид камеры (из настроек).
+  final SnakeView _initialView;
+
+  /// Демо-режим для превью (меню/настройки): змейка САМА бесконечно ползёт по
+  /// маршруту-петле, рендерится ЖИВЫМ Engine3DView тем же конвейером, что и игра,
+  /// — поэтому в превью и в партии модель выглядит идентично.
+  final bool demo;
+
+  /// Ракурс камеры демо-превью (для карточек «Вид камеры»).
+  final SnakeView _demoView;
+
+  /// Строить ли арену в демо: false — ТОЛЬКО змейка на чистом фоне (меню/цвет),
+  /// true — с полем/стенами (карточки видов камеры показывают ракурс сцены).
+  final bool demoArena;
+
+  /// Отложенная смена расцветки (если пришла до готовности движка).
+  SnakeSkin? _pendingSkin;
+
+  /// Клетки-препятствия уровня (ключ = [_key]): след каждого препятствия
+  /// развёрнут в отдельные клетки. У арок смертельны ТОЛЬКО опоры (крайние
+  /// клетки пролёта) — под перекладиной можно проползать. Пусто в классике.
+  late final Set<int> _obstacles = {
+    for (final o in level?.obstacles ?? const <LevelObstacle>[])
+      if (o.kind == ObstacleKind.arch) ...{
+        _key(o.x, o.z),
+        _key(o.x + o.w - 1, o.z + o.d - 1),
+      } else
+        for (var dx = 0; dx < o.w; dx++)
+          for (var dz = 0; dz < o.d; dz++)
+            _key(o.x + dx, o.z + dz),
+  };
+
+  /// ИГРОВЫЕ клетки поля. Форма задаётся «комнатами» уровня (объединение
+  /// прямоугольников — Г-образные поля, кресты, коридоры…); пустой список
+  /// комнат (и классика) — весь прямоугольник сетки. Выход за форму = смерть.
+  late final Set<int> _playable = () {
+    final rooms = level?.rooms ?? const <(int, int, int, int)>[];
+    if (rooms.isEmpty) {
+      return {
+        for (var x = 0; x < _gw; x++)
+          for (var z = 0; z < _gh; z++) _key(x, z),
+      };
+    }
+    final s = <int>{};
+    for (final r in rooms) {
+      for (var x = r.$1; x < r.$1 + r.$3; x++) {
+        for (var z = r.$2; z < r.$2 + r.$4; z++) {
+          s.add(_key(x, z));
+        }
+      }
+    }
+    return s;
+  }();
+
+  static GraphicsSettings _snakeGraphics(SnakeLevel? level) => GraphicsSettings(
+        resolutionHeight: 720,
+        shadingMode: ShadingMode.gouraud,
+        filterQuality: FilterQuality.high,
+        fovY: 70 * math.pi / 180,
+        near: 0.1,
+        far: 140,
+        ambient: 0.55,
+        sunWeight: 0.6,
+        sunDirection: Vector3(-0.4, -1.0, -0.35),
+        // АППАРАТНЫЙ рендер (flutter_gpu/Impeller): свет и туман в шейдерах,
+        // глубина и фильтрация — железо. Требует флагов манифеста (Info.plist /
+        // AndroidManifest — включены в этом проекте). Где GPU недоступен
+        // (web, старые устройства) — тихий откат на CPU-растеризатор (wasm/FFI).
+        renderBackend: RenderBackend.gpu,
+        textureFilter: TextureFilter.bilinear,
+        backgroundTop: level?.bgTop ?? const Color(0xFF10233B),
+        backgroundBottom: level?.bgBottom ?? const Color(0xFF244B63),
+        backgroundGlow: 0.35,
+        backgroundVignette: 0.35,
+        fogStart: 34,
+        fogEnd: 90,
+        fogColor: level?.fog ?? const Color(0xFF16273B),
+        rasterThreads: 0,
+      );
+
+  /// Графика с учётом демо: «только змейка» (demo без арены) — ПРОЗРАЧНЫЙ фон
+  /// (модель парит прямо на виджете, без карты и без прямоугольника) на
+  /// софт-конвейере (там прозрачная очистка кадра гарантирована).
+  static GraphicsSettings _graphicsFor(
+      SnakeLevel? level, bool demo, bool arena) {
+    final g = _snakeGraphics(level);
+    if (demo && !arena) {
+      return g.copyWith(
+        transparentBackground: true,
+        renderBackend: RenderBackend.cpu,
+        backgroundGlow: 0,
+        backgroundVignette: 0,
+        fogStart: 0,
+        fogEnd: 0,
+      );
+    }
+    return g;
+  }
+
+  // ── Параметры сетки/арены ──────────────────────────────────────────────────
+  /// Размер сетки: у уровня свой (карты разных размеров и форм), в классике и
+  /// превью — 15×15.
+  late final int _gw = level?.gridW ?? 15;
+  late final int _gh = level?.gridH ?? 15;
+
+  /// Уникальный ключ клетки (x, z) для множеств.
+  int _key(int x, int z) => x * _gh + z;
+
+  /// Мировой размер одной клетки.
+  static const double _cell = 1.5;
+
+  /// Высота, на которой «плавает» центр сегмента над полом.
+  static const double _snakeY = 0.55;
+
+  // ── Волна «глотка» (при съедании яблока) ────────────────────────────────────
+  /// За сколько секунд вздутие пробегает всё тело (голова → хвост).
+  static const double _waveTravel = 0.62;
+
+  /// Пик раздувания тела на волне (доля от радиуса).
+  static const double _waveAmp = 0.5;
+
+  /// Ширина волны в долях длины тела (сигма гауссианы).
+  static const double _waveWidth = 0.085;
+
+  // ── Состояние игры (для интерфейса) ─────────────────────────────────────────
+  final ValueNotifier<int> score = ValueNotifier<int>(0);
+  final ValueNotifier<bool> gameOver = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> paused = ValueNotifier<bool>(false);
+
+  /// Победа: заполнено всё поле (змейка занимает все клетки).
+  final ValueNotifier<bool> won = ValueNotifier<bool>(false);
+
+  /// Внешняя заморозка (обучалка при первом запуске): змейка стоит, но без
+  /// бейджа «ПАУЗА». Пока true — управление и шаг не работают.
+  bool hold = false;
+
+  /// Игра «заморожена» (не шагает, кадр статичен): проигрыш, победа, пауза
+  /// или внешняя заморозка ([hold]).
+  bool get _frozen => gameOver.value || won.value || paused.value || hold;
+
+  /// Текущий режим камеры. Начальное значение — из настроек ([_initialView]);
+  /// клавиша V меняет его вживую в партии.
+  late final ValueNotifier<SnakeView> view =
+      ValueNotifier<SnakeView>(_initialView);
+
+  bool get _isFirstPerson => view.value == SnakeView.firstPerson;
+
+  /// Рекорд за сессию.
+  final ValueNotifier<int> best = ValueNotifier<int>(0);
+
+  // ── Змейка ──────────────────────────────────────────────────────────────────
+  /// Клетки тела, index 0 — голова. Хранит целочисленные координаты сетки.
+  final List<Cell> _body = [];
+
+  /// Снимок тела ДО последнего шага — для плавной интерполяции сегментов.
+  List<Cell> _prevBody = [];
+
+  /// Текущее направление движения (единичный шаг по сетке).
+  Cell _dir = const Cell(0, -1);
+
+  /// Направление, которое применится на СЛЕДУЮЩЕМ шаге (буфер поворота).
+  Cell _nextDir = const Cell(0, -1);
+
+  /// Клетка яблока.
+  Cell _apple = const Cell(0, 0);
+
+  /// Активные «волны глотка»: позиция вдоль тела (0 = голова … 1 = хвост).
+  /// Появляются при съедании яблока и бегут к хвосту, раздувая тело.
+  final List<double> _waves = [];
+
+  // ── Тайминг шага ────────────────────────────────────────────────────────────
+  double _stepAcc = 0;
+  double _stepInterval = 0.20;
+
+  /// Прогресс текущего шага в [0..1] (для плавной отрисовки).
+  double get _stepT =>
+      _stepInterval <= 0 ? 1 : (_stepAcc / _stepInterval).clamp(0.0, 1.0);
+
+  // Без сида: раскладка еды разная в каждой партии (сид делал её заучиваемой).
+  final math.Random _rnd = math.Random();
+
+  // ── Визуальная модель змейки ────────────────────────────────────────────────
+  /// Тело — цепочка перекрывающихся сегментов. Все сегменты делят ОДИН статичный
+  /// меш-сферу; каждый кадр меняем только их трансформ (позиция/масштаб) — как у
+  /// головы. Никаких пересозданий меша: раньше тело строило новый Mesh каждый
+  /// кадр и забивало нативный кэш геометрии, из-за чего стойко пропадало.
+  late final Mesh _segMesh;
+  // Не final: превью скинов меняет расцветку на лету через [setSkin].
+  late Material _bodyMat; // светлый тон (чётные сегменты)
+  late Material _bodyMat2; // тёмный тон (нечётные) — «кольчатый» вид
+  final List<GameObject3D> _bodySegs = [];
+
+  /// Голова-«капля» из трёх перекрывающихся эллипсоидов: широкий затылок →
+  /// сужающаяся округлая морда (как у настоящей змеи сверху).
+  late final GameObject3D _headBack, _headMid, _headSnout;
+  late Material _headMat; // общий материал черепа (перекрашивается в setSkin)
+  late final GameObject3D _eyeL, _eyeR; // белые глаза, утоплены в макушку
+  late final GameObject3D _pupilL, _pupilR; // чёрные круглые зрачки
+  late final GameObject3D _nostrilL, _nostrilR; // ноздри на кончике морды
+  late final GameObject3D _tongue; // раздвоенный язык (мелькает)
+
+  /// Все детали головы — их скрываем в виде от первого лица.
+  late final List<GameObject3D> _headParts;
+
+  // ── Еда (яблоко/ягода/гриб — по уровню) ─────────────────────────────────────
+  late final GameObject3D _appleObj;
+  late final GameObject3D _appleStem;
+
+  /// Смещение «детали» еды по Y от тела (стебель сверху / ножка гриба снизу).
+  double _stemDy = 0.55;
+
+  /// Базовая высота еды: подобрана так, чтобы на нижней точке покачивания
+  /// (−0.12) ни тело, ни свисающая деталь (ножка гриба) не уходили под пол.
+  double _foodBaseY = 0.63;
+
+  /// Анимационное время тела: слизер, язык, покачивание еды. Идёт ТОЛЬКО в
+  /// живой игре (в отличие от [elapsed] движка) — на паузе/проигрыше/победе
+  /// тело замирает, а не продолжает волниться.
+  double _animTime = 0;
+
+  // ── Эффекты поедания ────────────────────────────────────────────────────────
+  /// Позиционный звук (хруст в точке яблока: тише вдали, панорама по стерео).
+  late final Audio3D _audio = Audio3D(AudioPlayersBackend());
+
+  /// Брызги-частицы цвета еды при поедании.
+  late final Particles3D _fx;
+
+  // ── Камера (сглаженная) ─────────────────────────────────────────────────────
+  final Vector3 _camEye = Vector3.zero();
+  final Vector3 _camLook = Vector3.zero();
+  double _dispYaw = math.pi; // отображаемый (сглаженный) угол курса
+  bool _camInit = false;
+
+  bool _ready = false;
+
+  // ── Построение сцены ────────────────────────────────────────────────────────
+
+
+  /// Геометрия арены (размеры + форма поля) — общий контекст для построения
+  /// сцены ([ArenaBuilder]) и игровой логики (столкновения, спавн еды).
+  late final ArenaGeometry _geo =
+      ArenaGeometry(gw: _gw, gh: _gh, cell: _cell, playable: _playable);
+
+  @override
+  Future<World> buildScene() async {
+    allowThirdPerson = false; // видом управляем сами (свободная камера)
+    // «Только змейка» (демо без арены): пустая освещённая сцена — ни пола, ни
+    // стен, ни фоновой геометрии, лишь модель на чистом фоне.
+    if (demo && !demoArena) {
+      final b = SceneBuilder(halfExtent: 30);
+      b.lightAt(0, 12, 2,
+          color: const Color(0xFFFFF1D6), intensity: 1.7, range: 60);
+      b.lightAt(-8, 6, -6,
+          color: const Color(0xFF6C8CFF), intensity: 0.8, range: 40);
+      return b.build();
+    }
+    return ArenaBuilder(_geo, level).build();
+  }
+
+  @override
+  Camera3D createCamera(World scene) => Camera3D.free(
+        eye: Vector3(0, 10, 16),
+        lookAt: Vector3(0, 0, 0),
+        fovY: graphics.fovY,
+        near: graphics.near,
+        far: graphics.far,
+      );
+
+  @override
+  void onEngineReady() {
+    // Тело: ОДИН статичный меш-сфера, общий на все сегменты. Каждый сегмент —
+    // GameObject3D с этим мешем; двигаем/масштабируем их трансформом каждый кадр.
+    // Меш не пересоздаётся → нативный кэш геометрии не «забивается» (это и была
+    // причина стойкой пропажи тела при постоянном пересоздании трубы).
+    // Чуть ниже детализация сферы: сегментов стало больше (шаг 0.22), суммарные
+    // треугольники держим в узде; на малом размере сегмента разницы не видно.
+    _segMesh = Mesh(Primitives.sphere(1.0, sectors: 10, rings: 7));
+    _bodyMat = Material.color(skin.bodyLight);
+    _bodyMat2 = Material.color(skin.bodyDark);
+
+    // ── Голова ────────────────────────────────────────────────────────────────
+    _headMat = Material.color(skin.head); // тон головы из расцветки
+    final eyeMat = Material.color(const Color(0xFFFFFFFF)); // белый белок
+    final pupilMat = Material.color(const Color(0xFF0A0A0A), unlit: true);
+    final darkMat = Material.color(const Color(0xFF14301E), unlit: true);
+    final tongueMat =
+        Material(albedo: CpuTexture.solid(const Color(0xFFD8263C)),
+            unlit: true, doubleSided: true);
+
+    GameObject3D sphere(double r, Material m, {int sec = 12, int ring = 9}) =>
+        Object3D.sphere(radius: r, sectors: sec, rings: ring)
+            .material(m)
+            .dynamic()
+            .build();
+
+    // Три эллипсоида «капли» (масштабы ставит _placeHead каждый кадр).
+    GameObject3D headPiece() => Object3D.sphere(radius: 1, sectors: 16, rings: 12)
+        .material(_headMat)
+        .dynamic()
+        .build();
+    _headBack = headPiece();
+    _headMid = headPiece();
+    _headSnout = headPiece();
+
+    _eyeL = sphere(0.14, eyeMat);
+    _eyeR = sphere(0.14, eyeMat);
+    // Крупные круглые чёрные зрачки на белом белке — видны с любого расстояния.
+    _pupilL = sphere(0.10, pupilMat, sec: 8, ring: 6);
+    _pupilR = sphere(0.10, pupilMat, sec: 8, ring: 6);
+    _nostrilL = sphere(0.032, darkMat, sec: 6, ring: 5);
+    _nostrilR = sphere(0.032, darkMat, sec: 6, ring: 5);
+    _tongue = Object3D.fromTriangles(forkedTongueMesh())
+        .material(tongueMat)
+        .dynamic()
+        .build();
+
+    _headParts = [
+      _headBack,
+      _headMid,
+      _headSnout,
+      _eyeL,
+      _eyeR,
+      _pupilL,
+      _pupilR,
+      _nostrilL,
+      _nostrilR,
+    ];
+
+    // Еда по типу уровня (в классике — яблоко). Два объекта: «тело» + деталь
+    // (стебель/шляпка-ножка); их взаимный сдвиг по Y задаёт _stemDy.
+    switch (level?.food ?? LevelFood.apple) {
+      case LevelFood.apple:
+        // Красный шар + коричневый стебель сверху.
+        _appleObj = Object3D.sphere(radius: 0.5, sectors: 14, rings: 10)
+            .color(const Color(0xFFF0463C))
+            .dynamic()
+            .build();
+        _appleStem = Object3D.cylinder(radius: 0.06, height: 0.35, sectors: 6)
+            .color(const Color(0xFF6B4A2A))
+            .dynamic()
+            .build();
+        _stemDy = 0.55;
+      case LevelFood.berry:
+        // Сине-фиолетовая ягода с зелёным хвостиком.
+        _appleObj = Object3D.sphere(radius: 0.44, sectors: 14, rings: 10)
+            .color(const Color(0xFF6C5CE0))
+            .dynamic()
+            .build();
+        _appleStem = Object3D.cylinder(radius: 0.05, height: 0.26, sectors: 6)
+            .color(const Color(0xFF3E8E4A))
+            .dynamic()
+            .build();
+        _stemDy = 0.5;
+      case LevelFood.mushroom:
+        // Гриб: красная приплюснутая шляпка НАД белой ножкой.
+        _appleObj = Object3D.sphere(radius: 0.5, sectors: 14, rings: 10)
+            .color(const Color(0xFFD8483C))
+            .dynamic()
+            .build();
+        _appleObj.transform.scale.setValues(1, 0.58, 1);
+        _appleStem = Object3D.cylinder(radius: 0.16, height: 0.6, sectors: 8)
+            .color(const Color(0xFFE8E2D4))
+            .dynamic()
+            .build();
+        _stemDy = -0.32; // ножка НИЖЕ шляпки
+        // Ножка свисает на 0.62 ниже центра шляпки — поднимаем базу, чтобы на
+        // нижней точке покачивания её торец не пробивал пол.
+        _foodBaseY = 0.75;
+    }
+
+    // Брызги при поедании: «сок» цветом еды.
+    final fxColor = switch (level?.food ?? LevelFood.apple) {
+      LevelFood.apple => const Color(0xFFFF7A5A),
+      LevelFood.berry => const Color(0xFF9B8BFF),
+      LevelFood.mushroom => const Color(0xFFFF8A6A),
+    };
+    _fx = Particles3D(
+        capacity: 96,
+        sprite: Particles3D.makeSpriteTexture(size: 32, color: fxColor),
+        seed: 7);
+
+    _resetGame();
+    if (demo) {
+      _previewMode = true;
+      view.value = _demoView;
+      // С ареной (карточки видов) — автопилот по петле; без арены (витрина
+      // модели) — прямая горизонтальная поза, только слизер оживляет.
+      if (demoArena) {
+        _setPreviewLoopPose();
+      } else {
+        _setModelPose();
+      }
+    }
+    if (_pendingSkin != null) setSkin(_pendingSkin!);
+    _ready = true;
+  }
+
+  // ── Управление жизненным циклом партии ──────────────────────────────────────
+
+  void _resetGame() {
+    // Точка появления: у уровня своя (форма поля может не иметь центра),
+    // в классике — центр сетки. Тело тянется на +Z (курс на −Z).
+    final sx = level?.spawnX ?? _gw ~/ 2;
+    final sz = level?.spawnZ ?? _gh ~/ 2;
+    _body
+      ..clear()
+      ..add(Cell(sx, sz))
+      ..add(Cell(sx, sz + 1))
+      ..add(Cell(sx, sz + 2));
+    _prevBody = List.of(_body);
+    _dir = const Cell(0, -1);
+    _nextDir = _dir;
+    _waves.clear();
+    _stepAcc = 0;
+    _stepInterval = 0.20;
+    score.value = 0;
+    gameOver.value = false;
+    paused.value = false;
+    won.value = false;
+    _camInit = false; // камера «прилипнет» к новой голове без рывка
+    _dispYaw = _yawForDir(_dir);
+    _spawnApple();
+  }
+
+  /// Публичный сброс (кнопка/клавиша R после проигрыша).
+  void restart() => _resetGame();
+
+  void togglePause() {
+    if (gameOver.value || won.value) return;
+    paused.value = !paused.value;
+  }
+
+  /// Циклическое переключение вида: 3-е лицо → 1-е лицо → сверху → …
+  void toggleView() {
+    final next = (view.value.index + 1) % SnakeView.values.length;
+    view.value = SnakeView.values[next];
+    _camInit = false; // камера мгновенно «прилипает» к новому режиму
+  }
+
+  /// Повороты для экранных кнопок (тач/клик).
+  void turnLeft() => _turn(-1);
+  void turnRight() => _turn(1);
+
+  void _spawnApple() {
+    // Случайная свободная ИГРОВАЯ клетка формы: не под телом и не в препятствии.
+    final occupied = _body.map((c) => _key(c.x, c.z)).toSet();
+    final free = <Cell>[];
+    for (final k in _playable) {
+      if (!occupied.contains(k) && !_obstacles.contains(k)) {
+        free.add(Cell(k ~/ _gh, k % _gh));
+      }
+    }
+    if (free.isEmpty) {
+      // Победа: поле заполнено. Оставляем яблоко на месте головы (не важно).
+      _apple = _body.first;
+      return;
+    }
+    _apple = free[_rnd.nextInt(free.length)];
+  }
+
+  // ── Ввод ────────────────────────────────────────────────────────────────────
+
+  @override
+  KeyEventResult onKeyEvent(KeyEvent event, Set<LogicalKeyboardKey> keysPressed) {
+    // База: обновляет input.pressed и отладочные клавиши (G/B/F1/F2).
+    final result = super.onKeyEvent(event, keysPressed);
+    if (event is KeyDownEvent) {
+      final k = event.logicalKey;
+      if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.keyA) {
+        _turn(-1);
+      } else if (k == LogicalKeyboardKey.arrowRight ||
+          k == LogicalKeyboardKey.keyD) {
+        _turn(1);
+      } else if (k == LogicalKeyboardKey.keyV) {
+        toggleView();
+      } else if (k == LogicalKeyboardKey.keyP) {
+        togglePause();
+      } else if (k == LogicalKeyboardKey.keyR ||
+          k == LogicalKeyboardKey.space) {
+        if (gameOver.value || won.value) {
+          _resetGame();
+        } else if (k == LogicalKeyboardKey.space) {
+          togglePause();
+        }
+      }
+    }
+    return result;
+  }
+
+  /// Поворот руля: sign −1 налево, +1 направо. Копим в [_nextDir], но никогда
+  /// не разворачиваемся на 180° относительно фактического курса [_dir].
+  void _turn(int sign) {
+    if (_frozen) return;
+    // Лево:  (dx,dz) → (dz, −dx);  Право: (dx,dz) → (−dz, dx).
+    final cand = sign < 0
+        ? Cell(_nextDir.z, -_nextDir.x)
+        : Cell(-_nextDir.z, _nextDir.x);
+    if (cand.x == -_dir.x && cand.z == -_dir.z) return; // запрет разворота
+    _nextDir = cand;
+  }
+
+  // ── Игровой цикл ────────────────────────────────────────────────────────────
+
+  @override
+  void update(double dt) {
+    if (_ready && dt > 0) {
+      final d = math.min(dt, 1 / 15);
+      if (demo) {
+        _updateDemo(d);
+      } else {
+        _updateSnake(d);
+      }
+    }
+    super.update(dt);
+  }
+
+  /// Демо-цикл. С ареной (карточки видов) — автопилот по петле + ракурс сцены.
+  /// Без арены (витрина модели) — тело стоит прямо горизонтально, живёт за счёт
+  /// слизера и языка; фиксированная надголовная камера кадрирует его.
+  void _updateDemo(double dt) {
+    _animTime += dt; // демо всегда живое: язык/волна/слизер — по времени
+    if (demoArena) {
+      const interval = 0.18;
+      _stepAcc += dt;
+      while (_stepAcc >= interval) {
+        _stepAcc -= interval;
+        _previewSteer();
+        _previewStep();
+      }
+      _stepInterval = interval;
+      _advanceWaves(dt);
+      _updateCamera(dt);
+    } else {
+      // Витрина: без шага — тело статично вдоль X, слизер даёт лёгкую волну.
+      // Камеру ОТДАЛЯЕМ ровно настолько, чтобы змейка целиком влезла при ЛЮБОМ
+      // соотношении сторон бокса (узкий экран → камера выше → не обрезается).
+      _stepAcc = 0;
+      final aspect =
+          (size.x > 1 && size.y > 1) ? size.x / size.y : 1.7;
+      final tanHalf = math.tan(graphics.fovY / 2); // вертикальный полу-FOV
+      // Полуразмеры змейки в мире (X — длина тела, Z — толщина+слизер).
+      const fitHalfX = 7.2, fitHalfZ = 2.2;
+      final distX = fitHalfX / (tanHalf * aspect); // чтобы влезла по ширине
+      final distZ = fitHalfZ / tanHalf; // чтобы влезла по высоте
+      final h = math.max(distX, distZ).clamp(4.5, 18.0);
+      camera3d.freeEye.setValues(0, h + 0.4, h * 0.28);
+      camera3d.freeLookAt.setValues(0, 0.1, -0.05);
+    }
+    _buildFrame(dt);
+  }
+
+  void _updateSnake(double dt) {
+    if (!_frozen) {
+      // Анимационное время тела (слизер/язык/покачивание еды) идёт ТОЛЬКО в
+      // живой игре — на паузе, проигрыше и победе тело замирает.
+      _animTime += dt;
+      _stepAcc += dt;
+      while (_stepAcc >= _stepInterval) {
+        _stepAcc -= _stepInterval;
+        _step();
+        if (gameOver.value) {
+          _stepAcc = 0;
+          break;
+        }
+      }
+      _advanceWaves(dt);
+      // Частицы стареют только в живой игре (на паузе брызги замирают).
+      _fx.update(dt, camera3d.eye);
+    }
+
+    _updateCamera(dt);
+    // «Уши» — к камере (громкость/панорама хруста в точке еды).
+    _audio.listener.syncFromCamera(camera3d);
+    _buildFrame(dt);
+  }
+
+  /// Двигает волны «глотка» к хвосту и снимает добежавшие.
+  void _advanceWaves(double dt) {
+    if (_waves.isEmpty) return;
+    final step = dt.isFinite ? dt / _waveTravel : 0.0;
+    for (var i = 0; i < _waves.length; i++) {
+      _waves[i] += step;
+    }
+    // Снимаем и добежавшие, и любые нечисловые значения (иначе NaN-волна жила бы
+    // вечно и отравляла бы вздутие тела).
+    _waves.removeWhere((u) => !u.isFinite || u > 1.0 + 3 * _waveWidth);
+  }
+
+  void _step() {
+    _prevBody = List.of(_body);
+    _dir = _nextDir;
+    final head = _body.first;
+    final nx = head.x + _dir.x;
+    final nz = head.z + _dir.z;
+
+    // Удар в стену: за сеткой ИЛИ вне формы поля (стены стоят по её контуру).
+    // Доезд маленький — стена у самой границы клетки.
+    if (nx < 0 ||
+        nx >= _gw ||
+        nz < 0 ||
+        nz >= _gh ||
+        !_playable.contains(_key(nx, nz))) {
+      _dieLunge(nx, nz, 0.12);
+      return;
+    }
+    // Удар в препятствие уровня (камень/дерево в ЦЕНТРЕ соседней клетки):
+    // доезд глубже, чтобы нос дотянулся до камня.
+    if (_obstacles.contains(_key(nx, nz))) {
+      _dieLunge(nx, nz, 0.35);
+      return;
+    }
+    final newHead = Cell(nx, nz);
+    final eating = newHead == _apple;
+
+    // Удар в себя: хвост (последний) в этот шаг освобождается, если НЕ едим.
+    for (var i = 0; i < _body.length; i++) {
+      if (i == _body.length - 1 && !eating) continue;
+      if (_body[i] == newHead) {
+        _dieLunge(nx, nz, 0.4);
+        return;
+      }
+    }
+
+    _body.insert(0, newHead);
+    if (eating) {
+      score.value += 1;
+      if (score.value > best.value) best.value = score.value;
+      // Волна «глотка» побежит от головы к хвосту.
+      _waves.add(0.0);
+      // Эффект поедания: брызги «сока» + позиционный хруст в точке еды
+      // (координаты берём ДО респауна яблока).
+      final fxPos = _cellToWorld(_apple, _foodBaseY);
+      _fx.burst(fxPos,
+          count: 26, speed: 3.0, spread: 1.4, life: 0.55, size: 0.22,
+          gravity: -7);
+      _audio.playAt('sfx/eat.wav', fxPos, maxDistance: 60);
+      // Ускоряемся с ростом, но только до 4-го яблока — дальше скорость
+      // фиксируется (счётчик разгона ограничен четвёркой).
+      final speedSteps = math.min(score.value, 4);
+      _stepInterval = math.max(0.085, 0.20 - speedSteps * 0.006);
+      // Победа: в режиме уровней — достигнута цель по еде; в классике —
+      // заполнены ВСЕ свободные клетки (без препятствий).
+      final freeTotal = _playable.length - _obstacles.length;
+      if ((level != null && score.value >= level!.targetScore) ||
+          _body.length >= freeTotal) {
+        won.value = true;
+      } else {
+        _spawnApple();
+      }
+    } else {
+      _body.removeLast();
+    }
+  }
+
+  /// Смерть с «доездом»: тело визуально въезжает в роковую клетку на долю
+  /// пути [t], так что нос КАСАЕТСЯ того, обо что ударился. Раньше змейка
+  /// замирала на целую клетку раньше препятствия (проверка делается ДО входа
+  /// в клетку), и казалось, что игра закончилась «ни обо что».
+  void _dieLunge(int nx, int nz, double t) {
+    // _prevBody уже снят в начале шага — двигаем всё тело в роковую позицию
+    // (голова может быть и за границей сетки — для рендера это не проблема).
+    _body.insert(0, Cell(nx, nz));
+    _body.removeLast();
+    _deathT = t;
+    gameOver.value = true;
+  }
+
+  /// Глубина «доезда» при смерти (доля пути до роковой клетки).
+  double _deathT = 1.0;
+
+  // ── Камера (1-е / 3-е лицо) ──────────────────────────────────────────────────
+
+  double _yawForDir(Cell d) => math.atan2(d.x.toDouble(), -d.z.toDouble());
+
+  /// Плавная интерполяция головы между прошлой и текущей клеткой.
+  Vector3 _headWorld() {
+    final cur = _cellToWorld(_body.first, _snakeY);
+    final prev = _prevBody.isNotEmpty
+        ? _cellToWorld(_prevBody.first, _snakeY)
+        : cur;
+    // При смерти — частичный «доезд» до роковой клетки (нос касается
+    // препятствия); при паузе/победе — полный кадр; иначе — ход шага.
+    final t = gameOver.value ? _deathT : (_frozen ? 1.0 : _stepT);
+    return prev + (cur - prev) * t;
+  }
+
+  void _updateCamera(double dt) {
+    final headPos = _headWorld();
+
+    // Сглаживаем курс к целевому (кратчайшим путём по углу).
+    final targetYaw = _yawForDir(_dir);
+    _dispYaw = lerpAngle(_dispYaw, targetYaw, 1 - math.exp(-dt * 9));
+
+    final fwd = Vector3(math.sin(_dispYaw), 0, -math.cos(_dispYaw));
+
+    Vector3 targetEye;
+    Vector3 targetLook;
+    if (_previewMode) {
+      // В превью ВСЕ виды — фиксированные обзорные камеры (не следят за головой),
+      // чтобы змейка явно проезжала по кадру. Ракурсы разные, чтобы виды
+      // отличались: сверху — надголовный, 3-е лицо — приподнятый 3/4,
+      // 1-е лицо — низкий, почти с уровня «глаз».
+      switch (view.value) {
+        case SnakeView.topDown:
+          targetEye = Vector3(0, 15.5, 4.0);
+          targetLook = Vector3(0, 0, -0.3);
+        case SnakeView.thirdPerson:
+          targetEye = Vector3(5.0, 8.0, 12.0);
+          targetLook = Vector3(0, 0.5, -0.5);
+        case SnakeView.firstPerson:
+          targetEye = Vector3(0, 3.0, 9.5);
+          targetLook = Vector3(0, 0.6, -2.0);
+      }
+    } else {
+      switch (view.value) {
+        case SnakeView.firstPerson:
+          // 1-е лицо: «глаза» чуть выше центра головы. Голову в этом виде НЕ
+          // рисуем (см. _buildFrame), иначе череп закрыл бы обзор. Смотрим
+          // вперёд и заметно вниз — так видно поле и яблоки прямо по курсу.
+          targetEye = headPos + Vector3(0, 0.62, 0);
+          targetLook = targetEye + fwd * 4.0 + Vector3(0, -1.35, 0);
+        case SnakeView.topDown:
+          // Вид сверху (2.5D): высоко и круто над головой, курс — «вверх»
+          // экрана; относительное управление остаётся интуитивным.
+          targetEye = headPos + Vector3(0, 16.0, 0) - fwd * 3.0;
+          targetLook = headPos + fwd * 1.0 + Vector3(0, 0.2, 0);
+        case SnakeView.thirdPerson:
+          // 3-е лицо: камера позади, выше и чуть сбоку — видно арену, тело
+          // целиком и профиль головы. Небольшой боковой снос — «киношно».
+          const sideYaw = 0.22;
+          final back = Vector3(
+              math.sin(_dispYaw + sideYaw), 0, -math.cos(_dispYaw + sideYaw));
+          targetEye = headPos + Vector3(0, 5.6, 0) - back * 8.0;
+          targetLook = headPos + fwd * 1.6 + Vector3(0, 0.35, 0);
+      }
+    }
+
+    if (!_camInit) {
+      _camEye.setFrom(targetEye);
+      _camLook.setFrom(targetLook);
+      _camInit = true;
+    } else {
+      // Экспоненциальное сглаживание позиции камеры (мягкий «догоняющий» ход).
+      final kEye = _isFirstPerson ? 22.0 : 9.0;
+      final kLook = _isFirstPerson ? 24.0 : 12.0;
+      final aEye = 1 - math.exp(-dt * kEye);
+      final aLook = 1 - math.exp(-dt * kLook);
+      _camEye.setFrom(_camEye + (targetEye - _camEye) * aEye);
+      _camLook.setFrom(_camLook + (targetLook - _camLook) * aLook);
+    }
+
+    camera3d.freeEye.setFrom(_camEye);
+    camera3d.freeLookAt.setFrom(_camLook);
+  }
+
+  // ── Сборка кадра (визуальные объекты) ────────────────────────────────────────
+
+  void _buildFrame(double dt) {
+    // В превью камеры внешние — голову рисуем всегда (даже в «1-м лице»).
+    final fp = _isFirstPerson && !_previewMode;
+    final out = <GameObject3D>[];
+
+    // 1) Тело — цепочка ЭЛЛИПСОИДОВ, вытянутых и повёрнутых ВДОЛЬ позвоночника.
+    // Постоянная длина сегмента вдоль касательной (>шага) гарантирует
+    // перекрытие по всей длине — даже у тонкого хвоста, — поэтому тело выглядит
+    // сплошной сужающейся трубой, а не цепочкой бусин. Меш общий и статичный:
+    // каждый кадр меняется только трансформ (позиция/поворот/масштаб).
+    // Дедуп совпавших точек убирает нулевые сегменты (иначе NaN при перевыборке).
+    final smooth = chaikin(dedupePoints(_spinePoints()), 2);
+    final headPos = smooth.first;
+    var arc = 0.0;
+    for (var i = 1; i < smooth.length; i++) {
+      arc += (smooth[i] - smooth[i - 1]).length;
+    }
+    const spacing = 0.22;
+    final count = (arc / spacing).round().clamp(8, 160);
+    // Фактический шаг после клампа: полудлина сегмента всегда заметно больше
+    // шага — гарантированное перекрытие (сплошное тело) даже у очень длинной
+    // змейки, у которой count упёрся в потолок и шаг вырос.
+    final effSpacing = count > 1 ? arc / (count - 1) : spacing;
+    final halfLen = math.max(0.30, effSpacing * 0.85);
+    final samples = resamplePolyline(smooth, count);
+    while (_bodySegs.length < count) {
+      _bodySegs.add(GameObject3D(
+        mesh: _segMesh,
+        material: _bodyMat,
+        transform: Transform3D(),
+        isStatic: false,
+      ));
+    }
+    for (var i = 0; i < count; i++) {
+      final u = count > 1 ? i / (count - 1) : 0.0;
+      // Касательная (в плоскости XZ) → поворот сегмента вдоль тела.
+      Vector3 tan;
+      if (count < 2) {
+        tan = Vector3(0, 0, 1);
+      } else if (i == 0) {
+        tan = samples[1] - samples[0];
+      } else if (i == count - 1) {
+        tan = samples[i] - samples[i - 1];
+      } else {
+        tan = samples[i + 1] - samples[i - 1];
+      }
+      final yaw = (tan.x.abs() + tan.z.abs()) > 1e-6
+          ? math.atan2(tan.x, tan.z) // локальная ось +Z → мировая касательная
+          : 0.0;
+      // Волна «глотка»: локальное вздутие (защищено от нечисловых значений).
+      var bulge = 0.0;
+      for (final w in _waves) {
+        if (!w.isFinite) continue;
+        final d = (u - w) / _waveWidth;
+        bulge += _waveAmp * math.exp(-d * d);
+      }
+      if (!bulge.isFinite) bulge = 0.0;
+      final r = math.max(0.05, bodyRadius(u) * (1.0 + bulge.clamp(0.0, 3.0)));
+      // Хвост чуть «поджимаем» по длине, чтобы кончик был скруглённым, не иглой.
+      final lz = halfLen * (u < 0.9 ? 1.0 : (1.0 - (u - 0.9) / 0.1 * 0.5));
+      // «Извивание»: боковая бегущая волна по телу (в превью — чтобы змейка
+      // визуально ползла даже при следящей камере). У головы амплитуда 0.
+      var pos = samples[i];
+      if (_slitherAmp > 0) {
+        final tl = math.sqrt(tan.x * tan.x + tan.z * tan.z);
+        if (tl > 1e-6) {
+          final env = math.min(1.0, u * 3.0);
+          final s = _slitherAmp *
+              env *
+              math.sin(_animTime * 6.0 - u * 3.2 * math.pi);
+          pos = pos + Vector3(tan.z / tl * s, 0, -tan.x / tl * s);
+        }
+      }
+      final ry = r * 0.72; // приплюснутое сечение
+      final seg = _bodySegs[i];
+      // Окрас: широкие полосы группами сегментов (как у полозов) — почешуйное
+      // чередование каждого сегмента читалось «гусеницей».
+      seg.material = ((i ~/ 3) & 1) == 0 ? _bodyMat : _bodyMat2;
+      seg.transform
+        // Центр на полувысоте сечения: брюхо КАСАЕТСЯ пола. Раньше вся змейка
+        // «парила» на фиксированной высоте позвоночника, а тонкий хвост и вовсе
+        // висел в воздухе. Волна «глотка» теперь горбит спину ВВЕРХ (реалистично).
+        ..position.setValues(pos.x, ry, pos.z)
+        ..yaw = yaw
+        ..scale.setValues(r, ry, lz); // ширина, высота, длина
+      // В 1-м лице первые сегменты у самой камеры не рисуем.
+      if (fp && i < 2) continue;
+      out.add(seg);
+    }
+
+    // 2) Голова — кроме вида от первого лица (иначе череп закрыл бы обзор).
+    if (!fp) _placeHead(headPos, out);
+
+    // 3) Яблоко: слегка покачивается и вращается.
+    final ap = _cellToWorld(_apple, _foodBaseY);
+    final bob = math.sin(_animTime * 3.0) * 0.12;
+    _appleObj.transform.position
+      ..setFrom(ap)
+      ..y += bob;
+    _appleObj.transform.yaw += dt * 1.5;
+    _appleStem.transform.position
+      ..setFrom(ap)
+      ..y += _stemDy + bob;
+    out.add(_appleObj);
+    out.add(_appleStem);
+
+    // Брызги поедания (прозрачные билборды — рендер сам их смешает).
+    out.addAll(_fx.visuals);
+
+    transientObjects = out;
+  }
+
+  /// Расставляет детали головы в системе координат «головы» (курс = _dispYaw).
+  /// Голова-«капля»: широкий затылок → сужающаяся округлая морда; глаза
+  /// УТОПЛЕНЫ в макушку по бокам (видны и сверху, и в 3-м лице); ноздри на
+  /// кончике морды. Всё стоит НА полу, как и заземлённое тело.
+  void _placeHead(Vector3 headPos, List<GameObject3D> out) {
+    final fwd = Vector3(math.sin(_dispYaw), 0, -math.cos(_dispYaw));
+    final right = Vector3(fwd.z, 0, -fwd.x);
+    final up = Vector3(0, 1, 0);
+    // Поворот, отображающий ЛОКАЛЬНУЮ ось +Z эллипсоида в направление курса
+    // (та же конвенция, что у сегментов тела).
+    final hyaw = math.atan2(fwd.x, fwd.z);
+    final base = Vector3(headPos.x, 0, headPos.z);
+
+    void put(GameObject3D o, double f, double y, double sx, double sy,
+        double sz) {
+      o.transform
+        ..position.setFrom(base + fwd * f)
+        ..yaw = hyaw
+        ..scale.setValues(sx, sy, sz);
+      o.transform.position.y = y;
+    }
+
+    // «Капля»: затылок (широкий) → середина → морда (узкая, ниже).
+    put(_headBack, -0.10, 0.36, 0.55, 0.36, 0.50);
+    put(_headMid, 0.18, 0.33, 0.46, 0.33, 0.46);
+    put(_headSnout, 0.48, 0.27, 0.33, 0.27, 0.38);
+
+    // [_eyeBoost] укрупняет глаз В ПРОПОРЦИИ (смещение зрачка масштабируется
+    // вместе с белком, иначе зрачок «тонет» внутри увеличенного глаза).
+    final eb = _eyeBoost;
+    for (final side in const [1.0, -1.0]) {
+      final isL = side > 0;
+      // Глаз — белый купол, выглядывающий из макушки сбоку.
+      final eyePos = base + fwd * 0.06 + right * (0.30 * side) + up * 0.60;
+      (isL ? _eyeL : _eyeR).transform
+        ..position.setFrom(eyePos)
+        ..scale.setValues(eb, eb, eb);
+      // Чёрный круглый зрачок на передне-верхней стороне купола.
+      (isL ? _pupilL : _pupilR).transform
+        ..position.setFrom(eyePos + fwd * (0.07 * eb) + up * (0.085 * eb))
+        ..scale.setValues(eb, eb, eb);
+      // Ноздря — тёмная точка на верху кончика морды.
+      (isL ? _nostrilL : _nostrilR).transform.position
+          .setFrom(base + fwd * 0.70 + right * (0.09 * side) + up * 0.47);
+    }
+    out.addAll(_headParts);
+
+    // Язык мелькает: периодически высовывается раздвоенным изо рта.
+    const period = 1.7;
+    final ph = _animTime % period;
+    if (ph < 0.26) {
+      final f = 0.85 + 0.25 * math.sin(ph / 0.26 * math.pi);
+      _tongue.transform
+        ..position.setFrom(base + up * 0.30)
+        // Меш языка смотрит в ЛОКАЛЬНУЮ −Z: доворачиваем на пол-оборота от
+        // конвенции головы, чтобы язык глядел ВПЕРЁД на любом курсе (раньше
+        // на курсах вдоль ±X он был развёрнут назад).
+        ..yaw = hyaw + math.pi
+        ..scale.setValues(1, 1, f);
+      out.add(_tongue);
+    }
+  }
+
+  // ── Демо-превью (меню/настройки): общие параметры отображения ───────────────
+
+  /// Амплитуда бокового «извивания» тела. Единый вид ВЕЗДЕ (игра, меню,
+  /// настройки): лёгкая волна по телу и крупные глаза.
+  static const double _slitherAmp = 0.18;
+
+  /// Превью-режим: голова рисуется всегда (даже в «1-м лице»), плюс демо-камеры.
+  bool _previewMode = false;
+
+  /// Множитель размера глаз (превью укрупняет их, чтобы голова читалась).
+  static const double _eyeBoost = 1.45;
+
+  /// Сменить расцветку на лету. Безопасно до готовности движка: пока материалы
+  /// головы не созданы — запоминаем и применим в [onEngineReady].
+  void applySkin(SnakeSkin s) {
+    if (_ready) {
+      setSkin(s);
+    } else {
+      _pendingSkin = s;
+    }
+  }
+
+  /// Сменить расцветку на лету (для превью — без пересоздания игры/сцены).
+  void setSkin(SnakeSkin s) {
+    _bodyMat = Material.color(s.bodyLight);
+    _bodyMat2 = Material.color(s.bodyDark);
+    _headMat = Material.color(s.head);
+    _headBack.material = _headMat;
+    _headMid.material = _headMat;
+    _headSnout.material = _headMat;
+  }
+
+  /// Змейка стартует в верхнем-правом углу маршрута-прямоугольника.
+  void _setPreviewLoopPose() {
+    final c = _gw ~/ 2; // превью всегда без уровня → сетка 15×15
+    const r = 4;
+    final x1 = c + r, z0 = c - r;
+    _body
+      ..clear()
+      ..addAll([for (var i = 0; i < 7; i++) Cell(x1 - i, z0)]);
+    _prevBody = List.of(_body);
+    _dir = const Cell(1, 0); // шла вдоль верхней грани; на углу повернёт вниз
+    _nextDir = _dir;
+    _dispYaw = _yawForDir(_dir);
+    _stepAcc = 0;
+    _stepInterval = 0.18;
+    _waves.clear();
+    _apple = Cell(c, z0 + 3);
+    gameOver.value = false;
+    paused.value = false;
+    won.value = false;
+  }
+
+  /// Руление по прямоугольнику по часовой стрелке — змейка не может умереть.
+  void _previewSteer() {
+    final c = _gw ~/ 2; // превью всегда без уровня → сетка 15×15
+    const r = 4;
+    final x0 = c - r, x1 = c + r, z0 = c - r, z1 = c + r;
+    final h = _body.first;
+    var dx = _dir.x, dz = _dir.z;
+    if (h.z <= z0 && h.x < x1) {
+      dx = 1;
+      dz = 0;
+    } else if (h.x >= x1 && h.z < z1) {
+      dx = 0;
+      dz = 1;
+    } else if (h.z >= z1 && h.x > x0) {
+      dx = -1;
+      dz = 0;
+    } else if (h.x <= x0 && h.z > z0) {
+      dx = 0;
+      dz = -1;
+    }
+    _nextDir = Cell(dx, dz);
+  }
+
+  void _previewStep() {
+    _prevBody = List.of(_body);
+    _dir = _nextDir;
+    final h = _body.first;
+    _body.insert(0, Cell(h.x + _dir.x, h.z + _dir.z));
+    _body.removeLast(); // фиксированная длина
+  }
+
+  /// Витрина модели: тело лежит ПРЯМО вдоль X (голова справа), в центре ряда.
+  /// Не шагает — оживает за счёт слизера/языка. Еда убрана за кадр.
+  void _setModelPose() {
+    final c = _gw ~/ 2;
+    const n = 9; // длина «эталонной» змейки
+    _body
+      ..clear()
+      ..addAll([for (var i = 0; i < n; i++) Cell(c + 4 - i, c)]); // голова справа
+    _prevBody = List.of(_body);
+    _dir = const Cell(1, 0);
+    _nextDir = _dir;
+    _dispYaw = _yawForDir(_dir);
+    _stepAcc = 0;
+    _waves.clear();
+    _apple = const Cell(-99, -99); // еда вне кадра — только змейка
+    gameOver.value = false;
+    paused.value = false;
+    won.value = false;
+  }
+
+  // ── Утилиты ──────────────────────────────────────────────────────────────────
+
+  Vector3 _cellToWorld(Cell c, double y) {
+    final offX = (_gw - 1) / 2.0, offZ = (_gh - 1) / 2.0;
+    return Vector3((c.x - offX) * _cell, y, (c.z - offZ) * _cell);
+  }
+
+  // ── Построение модели тела ───────────────────────────────────────────────────
+
+  /// Мировые точки позвоночника (голова → хвост) с плавной интерполяцией шага.
+  List<Vector3> _spinePoints() {
+    // При смерти — частичный «доезд» до роковой клетки (нос касается
+    // препятствия); при паузе/победе — полный кадр; иначе — ход шага.
+    final t = gameOver.value ? _deathT : (_frozen ? 1.0 : _stepT);
+    final n = _body.length;
+    final pts = <Vector3>[];
+    for (var i = 0; i < n; i++) {
+      final cur = _cellToWorld(_body[i], _snakeY);
+      final prevCell = i < _prevBody.length ? _prevBody[i] : _body[i];
+      final prev = _cellToWorld(prevCell, _snakeY);
+      pts.add(prev + (cur - prev) * t);
+    }
+    return pts;
+  }
+}
