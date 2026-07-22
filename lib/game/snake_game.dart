@@ -122,7 +122,10 @@ class SnakeGame extends Engine3D {
   }();
 
   static GraphicsSettings _snakeGraphics(SnakeLevel? level) => GraphicsSettings(
-        resolutionHeight: 720,
+        // Разрешение софт-рендера: 600 вместо 720 — на треть меньше пикселей,
+        // растеризация ~в 1.4× дешевле (на web/софт-пути заметный прирост FPS),
+        // при этом на стилизованной low-poly-картинке разница почти не видна.
+        resolutionHeight: 600,
         shadingMode: ShadingMode.gouraud,
         filterQuality: FilterQuality.high,
         fovY: 70 * math.pi / 180,
@@ -157,6 +160,10 @@ class SnakeGame extends Engine3D {
       return g.copyWith(
         transparentBackground: true,
         renderBackend: RenderBackend.cpu,
+        // Витрина-превью — маленький виджет (~160px). Рендерить его в 600p
+        // (как игру) — впустую: понижаем до 320p (в разы меньше пикселей на
+        // софт-конвейере), на мелком виджете разница не видна.
+        resolutionHeight: 320,
         backgroundGlow: 0,
         backgroundVignette: 0,
         fogStart: 0,
@@ -343,7 +350,10 @@ class SnakeGame extends Engine3D {
     // причина стойкой пропажи тела при постоянном пересоздании трубы).
     // Чуть ниже детализация сферы: сегментов стало больше (шаг 0.22), суммарные
     // треугольники держим в узде; на малом размере сегмента разницы не видно.
-    _segMesh = Mesh(Primitives.sphere(1.0, sectors: 10, rings: 7));
+    // Тесселяция сегмента тела: 8×6 вместо 10×7 (~40% меньше треугольников).
+    // Сегменты мелкие и перекрываются — грани почти не читаются, а суммарно у
+    // длинной змейки (до 160 сегментов) это тысячи треугольников экономии.
+    _segMesh = Mesh(Primitives.sphere(1.0, sectors: 8, rings: 6));
     _bodyMat = Material.color(skin.bodyLight);
     _bodyMat2 = Material.color(skin.bodyDark);
 
@@ -363,7 +373,7 @@ class SnakeGame extends Engine3D {
             .build();
 
     // Три эллипсоида «капли» (масштабы ставит _placeHead каждый кадр).
-    GameObject3D headPiece() => Object3D.sphere(radius: 1, sectors: 16, rings: 12)
+    GameObject3D headPiece() => Object3D.sphere(radius: 1, sectors: 12, rings: 9)
         .material(_headMat)
         .dynamic()
         .build();
@@ -461,7 +471,19 @@ class SnakeGame extends Engine3D {
       }
     }
     if (_pendingSkin != null) setSkin(_pendingSkin!);
+    // Прогреваем «хруст» заранее (только в реальной игре — превью не едят):
+    // плеер и сэмпл держатся готовыми, поэтому первое и все последующие
+    // съедания не дают микро-фриза кадра от подгрузки звука из бандла.
+    if (!demo) _audio.prewarm('sfx/eat.wav');
     _ready = true;
+  }
+
+  /// Экран сняли (закрыли игру): отпускаем аудио-ресурсы (прогретые плееры),
+  /// затем штатная разборка движка.
+  @override
+  void onRemove() {
+    _audio.dispose();
+    super.onRemove();
   }
 
   // ── Управление жизненным циклом партии ──────────────────────────────────────
@@ -837,12 +859,19 @@ class SnakeGame extends Engine3D {
     // Дедуп совпавших точек убирает нулевые сегменты (иначе NaN при перевыборке).
     final smooth = chaikin(dedupePoints(_spinePoints()), 2);
     final headPos = smooth.first;
+    // Длина дуги по XZ (все точки на y=_snakeY → вклад Y ровно 0): считаем
+    // скалярами, без аллокации Vector3 на каждую точку.
     var arc = 0.0;
     for (var i = 1; i < smooth.length; i++) {
-      arc += (smooth[i] - smooth[i - 1]).length;
+      final dx = smooth[i].x - smooth[i - 1].x;
+      final dz = smooth[i].z - smooth[i - 1].z;
+      arc += math.sqrt(dx * dx + dz * dz);
     }
-    const spacing = 0.22;
-    final count = (arc / spacing).round().clamp(8, 160);
+    // Шаг сегментов 0.26 (было 0.22): ~18% меньше сегментов/треугольников/
+    // draw-call'ов; перекрытие сохраняется (halfLen ∝ effSpacing), тело
+    // остаётся сплошной трубой. Потолок снижен 160→130.
+    const spacing = 0.26;
+    final count = (arc / spacing).round().clamp(8, 130);
     // Фактический шаг после клампа: полудлина сегмента всегда заметно больше
     // шага — гарантированное перекрытие (сплошное тело) даже у очень длинной
     // змейки, у которой count упёрся в потолок и шаг вырос.
@@ -859,19 +888,24 @@ class SnakeGame extends Engine3D {
     }
     for (var i = 0; i < count; i++) {
       final u = count > 1 ? i / (count - 1) : 0.0;
-      // Касательная (в плоскости XZ) → поворот сегмента вдоль тела.
-      Vector3 tan;
+      // Касательная (в плоскости XZ) → поворот сегмента вдоль тела. Скалярами,
+      // без аллокации Vector3 (Y касательной не используется).
+      double tanX, tanZ;
       if (count < 2) {
-        tan = Vector3(0, 0, 1);
+        tanX = 0;
+        tanZ = 1;
       } else if (i == 0) {
-        tan = samples[1] - samples[0];
+        tanX = samples[1].x - samples[0].x;
+        tanZ = samples[1].z - samples[0].z;
       } else if (i == count - 1) {
-        tan = samples[i] - samples[i - 1];
+        tanX = samples[i].x - samples[i - 1].x;
+        tanZ = samples[i].z - samples[i - 1].z;
       } else {
-        tan = samples[i + 1] - samples[i - 1];
+        tanX = samples[i + 1].x - samples[i - 1].x;
+        tanZ = samples[i + 1].z - samples[i - 1].z;
       }
-      final yaw = (tan.x.abs() + tan.z.abs()) > 1e-6
-          ? math.atan2(tan.x, tan.z) // локальная ось +Z → мировая касательная
+      final yaw = (tanX.abs() + tanZ.abs()) > 1e-6
+          ? math.atan2(tanX, tanZ) // локальная ось +Z → мировая касательная
           : 0.0;
       // Волна «глотка»: локальное вздутие (защищено от нечисловых значений).
       var bulge = 0.0;
@@ -886,15 +920,16 @@ class SnakeGame extends Engine3D {
       final lz = halfLen * (u < 0.9 ? 1.0 : (1.0 - (u - 0.9) / 0.1 * 0.5));
       // «Извивание»: боковая бегущая волна по телу (в превью — чтобы змейка
       // визуально ползла даже при следящей камере). У головы амплитуда 0.
-      var pos = samples[i];
+      var px = samples[i].x, pz = samples[i].z;
       if (_slitherAmp > 0) {
-        final tl = math.sqrt(tan.x * tan.x + tan.z * tan.z);
+        final tl = math.sqrt(tanX * tanX + tanZ * tanZ);
         if (tl > 1e-6) {
           final env = math.min(1.0, u * 3.0);
           final s = _slitherAmp *
               env *
               math.sin(_animTime * 6.0 - u * 3.2 * math.pi);
-          pos = pos + Vector3(tan.z / tl * s, 0, -tan.x / tl * s);
+          px += tanZ / tl * s;
+          pz += -tanX / tl * s;
         }
       }
       final ry = r * 0.72; // приплюснутое сечение
@@ -906,7 +941,7 @@ class SnakeGame extends Engine3D {
         // Центр на полувысоте сечения: брюхо КАСАЕТСЯ пола. Раньше вся змейка
         // «парила» на фиксированной высоте позвоночника, а тонкий хвост и вовсе
         // висел в воздухе. Волна «глотка» теперь горбит спину ВВЕРХ (реалистично).
-        ..position.setValues(pos.x, ry, pos.z)
+        ..position.setValues(px, ry, pz)
         ..yaw = yaw
         ..scale.setValues(r, ry, lz); // ширина, высота, длина
       // В 1-м лице первые сегменты у самой камеры не рисуем.
