@@ -9,7 +9,8 @@ void main() {
   testWidgets('Home page shows Play and Settings', (WidgetTester tester) async {
     await tester.pumpWidget(const SnakeApp());
     expect(find.byType(HomePage), findsOneWidget);
-    expect(find.text('Играть'), findsOneWidget);
+    expect(find.text('ИГРАТЬ'), findsOneWidget);
     expect(find.text('Настройки'), findsOneWidget);
+    expect(find.text('Превью'), findsOneWidget);
   });
 }

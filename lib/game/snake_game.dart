@@ -6,15 +6,14 @@ import 'package:flutter/services.dart'
     show LogicalKeyboardKey, KeyEvent, KeyDownEvent;
 import 'package:flutter/widgets.dart' show KeyEventResult;
 import 'package:tiny3d/audio/audio3d.dart';
-import 'package:tiny3d/audio/audioplayers_backend.dart';
 import 'package:tiny3d/build/material.dart';
 import 'package:tiny3d/build/object3d.dart';
-import 'package:tiny3d/build/primitives.dart';
 import 'package:tiny3d/build/scene_builder.dart';
 import 'package:tiny3d/camera3d.dart';
 import 'package:tiny3d/engine3d.dart';
 import 'package:tiny3d/math/transform3d.dart';
 import 'package:tiny3d/render/cpu_texture.dart';
+import 'package:tiny3d/render/glb_loader.dart';
 import 'package:tiny3d/render/mesh.dart';
 import 'package:tiny3d/render/renderer3d.dart' show ShadingMode;
 import 'package:tiny3d/settings/graphics_settings.dart';
@@ -26,6 +25,8 @@ import '../models/cell.dart';
 import '../models/level.dart';
 import '../models/snake_skin.dart';
 import '../models/snake_view.dart';
+import '../state/audio_store.dart';
+import '../state/model_store.dart';
 import 'arena_builder.dart';
 import 'snake_geometry.dart';
 
@@ -201,7 +202,16 @@ class SnakeGame extends Engine3D {
   // ── Состояние игры (для интерфейса) ─────────────────────────────────────────
   final ValueNotifier<int> score = ValueNotifier<int>(0);
   final ValueNotifier<bool> gameOver = ValueNotifier<bool>(false);
-  final ValueNotifier<bool> paused = ValueNotifier<bool>(false);
+  /// Пауза как слушаемое значение (для интерфейса). Флаг движка
+  /// [Engine3D.paused] переопределён на него же — состояние одно на двоих,
+  /// поэтому на паузе замирает и игровое время движка ([effectiveTimeScale]).
+  final ValueNotifier<bool> pausedListenable = ValueNotifier<bool>(false);
+
+  @override
+  bool get paused => pausedListenable.value;
+
+  @override
+  set paused(bool value) => pausedListenable.value = value;
 
   /// Победа: заполнено всё поле (змейка занимает все клетки).
   final ValueNotifier<bool> won = ValueNotifier<bool>(false);
@@ -212,7 +222,7 @@ class SnakeGame extends Engine3D {
 
   /// Игра «заморожена» (не шагает, кадр статичен): проигрыш, победа, пауза
   /// или внешняя заморозка ([hold]).
-  bool get _frozen => gameOver.value || won.value || paused.value || hold;
+  bool get _frozen => gameOver.value || won.value || paused || hold;
 
   /// Текущий режим камеры. Начальное значение — из настроек ([_initialView]);
   /// клавиша V меняет его вживую в партии.
@@ -256,15 +266,29 @@ class SnakeGame extends Engine3D {
   final math.Random _rnd = math.Random();
 
   // ── Визуальная модель змейки ────────────────────────────────────────────────
-  /// Тело — цепочка перекрывающихся сегментов. Все сегменты делят ОДИН статичный
-  /// меш-сферу; каждый кадр меняем только их трансформ (позиция/масштаб) — как у
-  /// головы. Никаких пересозданий меша: раньше тело строило новый Mesh каждый
-  /// кадр и забивало нативный кэш геометрии, из-за чего стойко пропадало.
-  late final Mesh _segMesh;
+  /// Тело — ЕДИНАЯ «труба», намотанная вдоль позвоночника каждый кадр: кольца
+  /// приплюснутого сечения (брюхом на полу) с профилем радиуса [bodyRadius].
+  /// Раньше тело собиралось из ~130 перекрывающихся сфер — труба даёт тот же
+  /// вид, но в ~10× меньше треугольников, без overdraw и двумя объектами вместо
+  /// сотни (замер ~1.8×). Полосы окраса — два подмеша (светлый/тёмный), поэтому
+  /// объекта два; меш каждого перестраивается в [_buildBodyTube] (паттерн
+  /// «новый Mesh каждый кадр» — как скелетная анимация, байт-кэп кэша это держит).
   // Не final: превью скинов меняет расцветку на лету через [setSkin].
-  late Material _bodyMat; // светлый тон (чётные сегменты)
+  late Material _bodyMat; // светлый тон (чётные полосы)
   late Material _bodyMat2; // тёмный тон (нечётные) — «кольчатый» вид
-  final List<GameObject3D> _bodySegs = [];
+  late final GameObject3D _tubeLo; // светлые полосы (материал _bodyMat)
+  late final GameObject3D _tubeHi; // тёмные полосы (материал _bodyMat2)
+  final Vector2 _zeroUv = Vector2.zero(); // общий UV (тело — сплошной цвет)
+
+  // ── Робо-змея из Blender (если [gSnakeModel] загружена) ───────────────────────
+  // Кэш материалов частей GLB (по baseColor-текстуре каждой части).
+  List<Material>? _segMats, _headMats, _tailMats;
+  List<Material>? _neck1Mats, _neck2Mats, _tail1Mats;
+  // Пул объектов — переиспользуем каждый кадр (как сегменты тела раньше).
+  final List<GameObject3D> _robotPool = [];
+  int _robotUsed = 0;
+  // Масштаб модели под игровое тело (сегмент шириной 1.26 → ~1.0). Тюним.
+  static const double _robotScale = 0.8;
 
   /// Голова-«капля» из трёх перекрывающихся эллипсоидов: широкий затылок →
   /// сужающаяся округлая морда (как у настоящей змеи сверху).
@@ -296,7 +320,10 @@ class SnakeGame extends Engine3D {
 
   // ── Эффекты поедания ────────────────────────────────────────────────────────
   /// Позиционный звук (хруст в точке яблока: тише вдали, панорама по стерео).
-  late final Audio3D _audio = Audio3D(AudioPlayersBackend());
+  /// Бэкенд ОБЩИЙ на всё приложение ([gSfxBackend]): прогрет при запуске, не
+  /// пересоздаётся на партию — поэтому первое поедание не даёт фриза. Свой
+  /// listener у каждого экземпляра (синхронится со своей камерой каждый кадр).
+  late final Audio3D _audio = Audio3D(gSfxBackend);
 
   /// Брызги-частицы цвета еды при поедании.
   late final Particles3D _fx;
@@ -344,18 +371,27 @@ class SnakeGame extends Engine3D {
 
   @override
   void onEngineReady() {
-    // Тело: ОДИН статичный меш-сфера, общий на все сегменты. Каждый сегмент —
-    // GameObject3D с этим мешем; двигаем/масштабируем их трансформом каждый кадр.
-    // Меш не пересоздаётся → нативный кэш геометрии не «забивается» (это и была
-    // причина стойкой пропажи тела при постоянном пересоздании трубы).
-    // Чуть ниже детализация сферы: сегментов стало больше (шаг 0.22), суммарные
-    // треугольники держим в узде; на малом размере сегмента разницы не видно.
-    // Тесселяция сегмента тела: 8×6 вместо 10×7 (~40% меньше треугольников).
-    // Сегменты мелкие и перекрываются — грани почти не читаются, а суммарно у
-    // длинной змейки (до 160 сегментов) это тысячи треугольников экономии.
-    _segMesh = Mesh(Primitives.sphere(1.0, sectors: 8, rings: 6));
+    // Тело — ЕДИНАЯ «труба» (см. [_buildBodyTube]): её меш перестраивается
+    // каждый кадр. Раньше тело было цепочкой сфер с общим статичным мешем именно
+    // из-за старого бага — постоянное пересоздание меша забивало нативный кэш
+    // геометрии и тело пропадало. Теперь кэш байт-ограничен (LRU-вытеснение),
+    // поэтому пересоздание безопасно — это тот же паттерн, что скелетная
+    // анимация (новый Mesh на кадр).
     _bodyMat = Material.color(skin.bodyLight);
     _bodyMat2 = Material.color(skin.bodyDark);
+    // Тело — две «трубы» (светлые/тёмные полосы). Меш перестраивается каждый
+    // кадр в [_buildBodyTube]; на старте — пустой заглушечный меш.
+    final emptyBody = Mesh(const <MeshTriangle>[]);
+    _tubeLo = GameObject3D(
+        mesh: emptyBody,
+        material: _bodyMat,
+        transform: Transform3D(),
+        isStatic: false);
+    _tubeHi = GameObject3D(
+        mesh: emptyBody,
+        material: _bodyMat2,
+        transform: Transform3D(),
+        isStatic: false);
 
     // ── Голова ────────────────────────────────────────────────────────────────
     _headMat = Material.color(skin.head); // тон головы из расцветки
@@ -471,19 +507,7 @@ class SnakeGame extends Engine3D {
       }
     }
     if (_pendingSkin != null) setSkin(_pendingSkin!);
-    // Прогреваем «хруст» заранее (только в реальной игре — превью не едят):
-    // плеер и сэмпл держатся готовыми, поэтому первое и все последующие
-    // съедания не дают микро-фриза кадра от подгрузки звука из бандла.
-    if (!demo) _audio.prewarm('sfx/eat.wav');
     _ready = true;
-  }
-
-  /// Экран сняли (закрыли игру): отпускаем аудио-ресурсы (прогретые плееры),
-  /// затем штатная разборка движка.
-  @override
-  void onRemove() {
-    _audio.dispose();
-    super.onRemove();
   }
 
   // ── Управление жизненным циклом партии ──────────────────────────────────────
@@ -493,11 +517,14 @@ class SnakeGame extends Engine3D {
     // в классике — центр сетки. Тело тянется на +Z (курс на −Z).
     final sx = level?.spawnX ?? _gw ~/ 2;
     final sz = level?.spawnZ ?? _gh ~/ 2;
-    _body
-      ..clear()
-      ..add(Cell(sx, sz))
-      ..add(Cell(sx, sz + 1))
-      ..add(Cell(sx, sz + 2));
+    // Стартовая длина 5 клеток (голова + 4 хвоста): у робо-модели концевые
+    // звенья (голова/шея/переход/шип) длинные — на 3 клетках они сжимались
+    // в кашу. Хвост за пределами формы не страшен: курс на −Z, лишние клетки
+    // втягиваются за первые шаги, а смерть проверяется только по голове.
+    _body.clear();
+    for (var i = 0; i <= 4; i++) {
+      _body.add(Cell(sx, sz + i));
+    }
     _prevBody = List.of(_body);
     _dir = const Cell(0, -1);
     _nextDir = _dir;
@@ -506,7 +533,7 @@ class SnakeGame extends Engine3D {
     _stepInterval = 0.20;
     score.value = 0;
     gameOver.value = false;
-    paused.value = false;
+    paused = false;
     won.value = false;
     _camInit = false; // камера «прилипнет» к новой голове без рывка
     _dispYaw = _yawForDir(_dir);
@@ -518,7 +545,7 @@ class SnakeGame extends Engine3D {
 
   void togglePause() {
     if (gameOver.value || won.value) return;
-    paused.value = !paused.value;
+    paused = !paused;
   }
 
   /// Циклическое переключение вида: 3-е лицо → 1-е лицо → сверху → …
@@ -526,6 +553,13 @@ class SnakeGame extends Engine3D {
     final next = (view.value.index + 1) % SnakeView.values.length;
     view.value = SnakeView.values[next];
     _camInit = false; // камера мгновенно «прилипает» к новому режиму
+  }
+
+  /// Установить конкретный вид (диалог паузы): камера сразу «прилипает».
+  void setView(SnakeView v) {
+    if (view.value == v) return;
+    view.value = v;
+    _camInit = false;
   }
 
   /// Повороты для экранных кнопок (тач/клик).
@@ -851,106 +885,29 @@ class SnakeGame extends Engine3D {
     final fp = _isFirstPerson && !_previewMode;
     final out = <GameObject3D>[];
 
-    // 1) Тело — цепочка ЭЛЛИПСОИДОВ, вытянутых и повёрнутых ВДОЛЬ позвоночника.
-    // Постоянная длина сегмента вдоль касательной (>шага) гарантирует
-    // перекрытие по всей длине — даже у тонкого хвоста, — поэтому тело выглядит
-    // сплошной сужающейся трубой, а не цепочкой бусин. Меш общий и статичный:
-    // каждый кадр меняется только трансформ (позиция/поворот/масштаб).
+    // 1) Тело — ЕДИНОЙ «трубой» вдоль позвоночника (см. [_buildBodyTube]): тот
+    // же вид (приплюснутое сечение брюхом на полу, профиль радиуса, «глоток»,
+    // полосы), но в разы меньше треугольников и объектов, чем цепочка сфер.
     // Дедуп совпавших точек убирает нулевые сегменты (иначе NaN при перевыборке).
     final smooth = chaikin(dedupePoints(_spinePoints()), 2);
     final headPos = smooth.first;
-    // Длина дуги по XZ (все точки на y=_snakeY → вклад Y ровно 0): считаем
-    // скалярами, без аллокации Vector3 на каждую точку.
+    // Длина дуги по XZ (позвоночник плоский, y=const → вклад Y ровно 0).
     var arc = 0.0;
     for (var i = 1; i < smooth.length; i++) {
       final dx = smooth[i].x - smooth[i - 1].x;
       final dz = smooth[i].z - smooth[i - 1].z;
       arc += math.sqrt(dx * dx + dz * dz);
     }
-    // Шаг сегментов 0.26 (было 0.22): ~18% меньше сегментов/треугольников/
-    // draw-call'ов; перекрытие сохраняется (halfLen ∝ effSpacing), тело
-    // остаётся сплошной трубой. Потолок снижен 160→130.
-    const spacing = 0.26;
-    final count = (arc / spacing).round().clamp(8, 130);
-    // Фактический шаг после клампа: полудлина сегмента всегда заметно больше
-    // шага — гарантированное перекрытие (сплошное тело) даже у очень длинной
-    // змейки, у которой count упёрся в потолок и шаг вырос.
-    final effSpacing = count > 1 ? arc / (count - 1) : spacing;
-    final halfLen = math.max(0.30, effSpacing * 0.85);
-    final samples = resamplePolyline(smooth, count);
-    while (_bodySegs.length < count) {
-      _bodySegs.add(GameObject3D(
-        mesh: _segMesh,
-        material: _bodyMat,
-        transform: Transform3D(),
-        isStatic: false,
-      ));
+    // Тело: робо-модель из Blender (если включена и загружена) — цепочкой
+    // звеньев; иначе — процедурная змейка (труба + голова, красится по скину).
+    final model = kUseRobotModel ? gSnakeModel : null;
+    if (model != null) {
+      _buildRobotSnake(model, smooth, arc, headPos, fp, out);
+    } else {
+      _buildBodyTube(smooth, arc, fp, out);
+      // 2) Голова — кроме вида от первого лица (иначе череп закрыл бы обзор).
+      if (!fp) _placeHead(headPos, out);
     }
-    for (var i = 0; i < count; i++) {
-      final u = count > 1 ? i / (count - 1) : 0.0;
-      // Касательная (в плоскости XZ) → поворот сегмента вдоль тела. Скалярами,
-      // без аллокации Vector3 (Y касательной не используется).
-      double tanX, tanZ;
-      if (count < 2) {
-        tanX = 0;
-        tanZ = 1;
-      } else if (i == 0) {
-        tanX = samples[1].x - samples[0].x;
-        tanZ = samples[1].z - samples[0].z;
-      } else if (i == count - 1) {
-        tanX = samples[i].x - samples[i - 1].x;
-        tanZ = samples[i].z - samples[i - 1].z;
-      } else {
-        tanX = samples[i + 1].x - samples[i - 1].x;
-        tanZ = samples[i + 1].z - samples[i - 1].z;
-      }
-      final yaw = (tanX.abs() + tanZ.abs()) > 1e-6
-          ? math.atan2(tanX, tanZ) // локальная ось +Z → мировая касательная
-          : 0.0;
-      // Волна «глотка»: локальное вздутие (защищено от нечисловых значений).
-      var bulge = 0.0;
-      for (final w in _waves) {
-        if (!w.isFinite) continue;
-        final d = (u - w) / _waveWidth;
-        bulge += _waveAmp * math.exp(-d * d);
-      }
-      if (!bulge.isFinite) bulge = 0.0;
-      final r = math.max(0.05, bodyRadius(u) * (1.0 + bulge.clamp(0.0, 3.0)));
-      // Хвост чуть «поджимаем» по длине, чтобы кончик был скруглённым, не иглой.
-      final lz = halfLen * (u < 0.9 ? 1.0 : (1.0 - (u - 0.9) / 0.1 * 0.5));
-      // «Извивание»: боковая бегущая волна по телу (в превью — чтобы змейка
-      // визуально ползла даже при следящей камере). У головы амплитуда 0.
-      var px = samples[i].x, pz = samples[i].z;
-      if (_slitherAmp > 0) {
-        final tl = math.sqrt(tanX * tanX + tanZ * tanZ);
-        if (tl > 1e-6) {
-          final env = math.min(1.0, u * 3.0);
-          final s = _slitherAmp *
-              env *
-              math.sin(_animTime * 6.0 - u * 3.2 * math.pi);
-          px += tanZ / tl * s;
-          pz += -tanX / tl * s;
-        }
-      }
-      final ry = r * 0.72; // приплюснутое сечение
-      final seg = _bodySegs[i];
-      // Окрас: широкие полосы группами сегментов (как у полозов) — почешуйное
-      // чередование каждого сегмента читалось «гусеницей».
-      seg.material = ((i ~/ 3) & 1) == 0 ? _bodyMat : _bodyMat2;
-      seg.transform
-        // Центр на полувысоте сечения: брюхо КАСАЕТСЯ пола. Раньше вся змейка
-        // «парила» на фиксированной высоте позвоночника, а тонкий хвост и вовсе
-        // висел в воздухе. Волна «глотка» теперь горбит спину ВВЕРХ (реалистично).
-        ..position.setValues(px, ry, pz)
-        ..yaw = yaw
-        ..scale.setValues(r, ry, lz); // ширина, высота, длина
-      // В 1-м лице первые сегменты у самой камеры не рисуем.
-      if (fp && i < 2) continue;
-      out.add(seg);
-    }
-
-    // 2) Голова — кроме вида от первого лица (иначе череп закрыл бы обзор).
-    if (!fp) _placeHead(headPos, out);
 
     // 3) Яблоко: слегка покачивается и вращается.
     final ap = _cellToWorld(_apple, _foodBaseY);
@@ -969,6 +926,304 @@ class SnakeGame extends Engine3D {
     out.addAll(_fx.visuals);
 
     transientObjects = out;
+  }
+
+  /// Строит тело ЕДИНОЙ трубой вдоль сглаженного позвоночника [smooth] (длина
+  /// дуги [arc]) и кладёт в [out] два подмеша: светлые и тёмные полосы окраса.
+  /// Сечение — приплюснутый эллипс (ширина r, высота ry = r·0.72), брюхом на
+  /// полу (центр кольца на высоте ry); радиус — [bodyRadius] с локальным
+  /// вздутием от «глотка» ([_waves]); в превью добавляется боковое «извивание».
+  void _buildBodyTube(
+      List<Vector3> smooth, double arc, bool fp, List<GameObject3D> out) {
+    // Колец меньше, чем сфер (труба — сплошная поверхность): шаг ~0.34 против
+    // 0.26. Сторон 10 — при плоских (гранных) нормалях движка читается круглым.
+    const ringStep = 0.34;
+    const sides = 10;
+    final rings = (arc / ringStep).round().clamp(6, 90);
+    if (rings < 2 || smooth.length < 2) return;
+    final path = resamplePolyline(smooth, rings);
+    // Полосы ФИКСИРОВАННОЙ длины (0.78 ≈ 3 старых сегмента), привязанные к
+    // расстоянию ОТ ГОЛОВЫ. Нельзя делить текущую длину на «число полос»:
+    // длина дуги дрожит кадр к кадру, и при перескоке числа полос вся
+    // раскраска мгновенно передёргивалась (цвета «мигали» при движении).
+    // С фиксированной длиной узор непрерывно едет вместе со змейкой, а новые
+    // полосы появляются с хвоста по мере роста.
+    const bandLen = 0.78;
+    int bandAt(double s) => (s / bandLen).floor() & 1;
+
+    // Кольца: центр осевой линии + вершины сечения. Сечение лежит в плоскости,
+    // перпендикулярной курсу: горизонтальный перпендикуляр h и вертикаль Y.
+    final ringPts =
+        List<List<Vector3>>.filled(rings, const <Vector3>[], growable: false);
+    final centers = List<Vector3>.filled(rings, Vector3.zero(), growable: false);
+    for (var i = 0; i < rings; i++) {
+      final u = rings > 1 ? i / (rings - 1) : 0.0;
+      double tanX, tanZ;
+      if (i == 0) {
+        tanX = path[1].x - path[0].x;
+        tanZ = path[1].z - path[0].z;
+      } else if (i == rings - 1) {
+        tanX = path[i].x - path[i - 1].x;
+        tanZ = path[i].z - path[i - 1].z;
+      } else {
+        tanX = path[i + 1].x - path[i - 1].x;
+        tanZ = path[i + 1].z - path[i - 1].z;
+      }
+      var tl = math.sqrt(tanX * tanX + tanZ * tanZ);
+      if (tl < 1e-6) {
+        tanX = 0;
+        tanZ = 1;
+        tl = 1;
+      }
+      // Горизонтальный перпендикуляр к курсу (как в старом слизере: (tanZ,−tanX)).
+      final hx = tanZ / tl, hz = -tanX / tl;
+      // «Глоток»: локальное вздутие радиуса (защита от нечисловых значений).
+      var bulge = 0.0;
+      for (final w in _waves) {
+        if (!w.isFinite) continue;
+        final d = (u - w) / _waveWidth;
+        bulge += _waveAmp * math.exp(-d * d);
+      }
+      if (!bulge.isFinite) bulge = 0.0;
+      final r = math.max(0.05, bodyRadius(u) * (1.0 + bulge.clamp(0.0, 3.0)));
+      final ry = r * 0.72; // приплюснутое сечение
+      // Центр кольца (+ извивание в превью). Брюхо на полу → центр на высоте ry.
+      var px = path[i].x, pz = path[i].z;
+      if (_slitherAmp > 0) {
+        final env = math.min(1.0, u * 3.0);
+        final s =
+            _slitherAmp * env * math.sin(_animTime * 6.0 - u * 3.2 * math.pi);
+        px += hx * s;
+        pz += hz * s;
+      }
+      centers[i] = Vector3(px, ry, pz);
+      ringPts[i] = List<Vector3>.generate(sides, (k) {
+        final ang = k / sides * 2 * math.pi;
+        final ca = math.cos(ang), sa = math.sin(ang);
+        // Горизонталь по перпендикуляру ×r, вертикаль по Y ×ry.
+        return Vector3(px + hx * ca * r, ry + sa * ry, pz + hz * ca * r);
+      });
+    }
+
+    final loTris = <MeshTriangle>[];
+    final hiTris = <MeshTriangle>[];
+    final startRing = fp ? 2 : 0; // в 1-м лице не рисуем кольца у самой камеры
+    for (var i = startRing; i < rings - 1; i++) {
+      // Полоса по дуговой позиции СЕРЕДИНЫ сегмента (кольца ресемплированы
+      // равномерно: s_i = arc·i/(rings−1)).
+      final sMid = arc * (i + 0.5) / (rings - 1);
+      final dst = bandAt(sMid) == 0 ? loTris : hiTris;
+      final a = ringPts[i], b = ringPts[i + 1];
+      final mx = (centers[i].x + centers[i + 1].x) * 0.5;
+      final my = (centers[i].y + centers[i + 1].y) * 0.5;
+      final mz = (centers[i].z + centers[i + 1].z) * 0.5;
+      for (var k = 0; k < sides; k++) {
+        final k2 = (k + 1) % sides;
+        _addOutwardTri(dst, a[k], a[k2], b[k2], mx, my, mz);
+        _addOutwardTri(dst, a[k], b[k2], b[k], mx, my, mz);
+      }
+    }
+    // Донышко хвоста: веер к осевому кончику, чтобы не зияла дыра (радиус мал).
+    final last = rings - 1;
+    if (last > startRing) {
+      final dst = bandAt(arc) == 0 ? loTris : hiTris;
+      final ring = ringPts[last];
+      final tip = centers[last];
+      final m = centers[last - 1]; // опора ориентации → нормали смотрят в хвост
+      for (var k = 0; k < sides; k++) {
+        _addOutwardTri(dst, ring[k], ring[(k + 1) % sides], tip, m.x, m.y, m.z);
+      }
+    }
+
+    _addTube(_tubeLo, _bodyMat, loTris, out);
+    _addTube(_tubeHi, _bodyMat2, hiTris, out);
+  }
+
+  /// Ставит подмеш [tris] в объект [obj] (материал [mat]) и добавляет в [out],
+  /// если он не пуст. Меш пересоздаётся каждый кадр (динамическое тело).
+  void _addTube(GameObject3D obj, Material mat, List<MeshTriangle> tris,
+      List<GameObject3D> out) {
+    if (tris.isEmpty) return;
+    obj
+      ..material = mat
+      ..mesh = Mesh(tris)
+      ..updateWorldBounds();
+    out.add(obj);
+  }
+
+  /// Добавляет треугольник (a,b,c) в [dst], развернув намотку так, чтобы нормаль
+  /// смотрела НАРУЖУ от осевой точки (mx,my,mz) — иначе backface culling срежет
+  /// грань, а свет посчитается с изнанки (движок берёт нормаль из намотки).
+  void _addOutwardTri(List<MeshTriangle> dst, Vector3 a, Vector3 b, Vector3 c,
+      double mx, double my, double mz) {
+    final e1x = b.x - a.x, e1y = b.y - a.y, e1z = b.z - a.z;
+    final e2x = c.x - a.x, e2y = c.y - a.y, e2z = c.z - a.z;
+    final nx = e1y * e2z - e1z * e2y;
+    final ny = e1z * e2x - e1x * e2z;
+    final nz = e1x * e2y - e1y * e2x;
+    final ox = (a.x + b.x + c.x) / 3.0 - mx;
+    final oy = (a.y + b.y + c.y) / 3.0 - my;
+    final oz = (a.z + b.z + c.z) / 3.0 - mz;
+    final z = _zeroUv;
+    if (nx * ox + ny * oy + nz * oz >= 0) {
+      dst.add(
+          MeshTriangle(MeshVertex(a, z), MeshVertex(b, z), MeshVertex(c, z)));
+    } else {
+      dst.add(
+          MeshTriangle(MeshVertex(a, z), MeshVertex(c, z), MeshVertex(b, z)));
+    }
+  }
+
+  // ── Робо-змея: голова + цепочка сегментов + хвост из GLB ─────────────────────
+
+  /// Материалы частей GLB (у каждой части своя baseColor-текстура: тёмное тело /
+  /// золото). Строим по разу и кэшируем.
+  List<Material> _matsFor(GlbParts parts) =>
+      [for (final p in parts.parts) _materialFor(p)];
+
+  /// Материал части — через манифест движка ([BlenderSceneManifest]):
+  /// запечённая текстура (точный вид Blender) либо сплошной самосвет для
+  /// светящихся материалов. Без манифеста — текстура GLB / серый.
+  Material _materialFor(GlbPart p) {
+    final man = gSnakeManifest;
+    if (man != null) {
+      return man.materialFor(p, fallback: const Color(0xFF505050));
+    }
+    return p.texture != null
+        ? Material.textured(p.texture!)
+        : Material.color(const Color(0xFF505050));
+  }
+
+  /// Пуловый объект робо-змеи с заданными мешем/материалом (без аллокаций).
+  GameObject3D _robotObj(Mesh mesh, Material mat) {
+    final GameObject3D g;
+    if (_robotUsed < _robotPool.length) {
+      g = _robotPool[_robotUsed];
+    } else {
+      g = GameObject3D(
+          mesh: mesh, material: mat, transform: Transform3D(), isStatic: false);
+      _robotPool.add(g);
+    }
+    _robotUsed++;
+    g.mesh = mesh;
+    g.material = mat;
+    return g;
+  }
+
+  /// Ставит ВСЕ части детали (головы/сегмента/хвоста) в точку [pos] с курсом
+  /// [yaw] и масштабом [scale].
+  void _placeParts(GlbParts parts, List<Material> mats, Vector3 pos, double yaw,
+      double scale, List<GameObject3D> out) {
+    for (var i = 0; i < parts.parts.length; i++) {
+      final g = _robotObj(parts.parts[i].mesh, mats[i]);
+      g.transform
+        ..position.setFrom(pos)
+        ..yaw = yaw
+        ..pitch = 0
+        ..roll = 0
+        ..scale.setValues(scale, scale, scale);
+      g.updateWorldBounds();
+      out.add(g);
+    }
+  }
+
+  /// Тело из модели — цепочка звеньев ПО ДЛИНЕ ДУГИ позвоночника:
+  /// голова → переходы шеи (2) → сегменты (заполняют середину, растут с
+  /// длиной) → переход хвоста → шип. Каждое звено занимает свою РЕАЛЬНУЮ длину
+  /// (из bounds GLB), поэтому стыки сужаются плавно, как в Blender.
+  void _buildRobotSnake(SnakeModel model, List<Vector3> smooth, double arc,
+      Vector3 headPos, bool fp, List<GameObject3D> out) {
+    _robotUsed = 0;
+    _segMats ??= _matsFor(model.segment);
+    _headMats ??= _matsFor(model.head);
+    _neck1Mats ??= _matsFor(model.neck1);
+    _neck2Mats ??= _matsFor(model.neck2);
+    _tail1Mats ??= _matsFor(model.tail1);
+    _tailMats ??= _matsFor(model.tail);
+
+    const scale = _robotScale;
+    final bodyY = 0.78 * scale * 0.5; // брюхо на полу
+
+    // Длина звена в игровых юнитах — из bounds его GLB (ось длины — Z).
+    double lenOf(GlbParts p) => (p.boundsMax.z - p.boundsMin.z) * scale;
+    // Звенья перекрываются на долю длины — на изгибах не видно щелей.
+    const ov = 0.86;
+    final endSpans = [
+      lenOf(model.head) * ov,
+      lenOf(model.neck1) * ov,
+      lenOf(model.neck2) * ov,
+      lenOf(model.tail1) * ov,
+      lenOf(model.tail) * ov,
+    ];
+    var endTotal = endSpans.fold(0.0, (a, b) => a + b);
+    // Змейка короче суммы концевых звеньев (старт) — ужимаем их пропорционально.
+    final squeeze = endTotal > arc * 0.98 ? (arc * 0.98) / endTotal : 1.0;
+    for (var i = 0; i < endSpans.length; i++) {
+      endSpans[i] *= squeeze;
+    }
+    endTotal = endSpans.fold(0.0, (a, b) => a + b);
+
+    // Середина — сегменты тела: сколько влезает, растёт с длиной змейки.
+    final midArc = math.max(0.0, arc - endTotal);
+    final segPitch = lenOf(model.segment) * 0.82;
+    final segCount = midArc <= 1e-6
+        ? 0
+        : (midArc / segPitch).round().clamp(1, 130);
+
+    // ── Обход позвоночника по длине дуги (курсор монотонный) ────────────────
+    var ci = 0; // индекс отрезка smooth
+    var cAcc = 0.0; // длина дуги до начала отрезка ci
+    void sampleAt(double s, Vector3 outPos, List<double> outTan) {
+      while (ci < smooth.length - 2) {
+        final dx = smooth[ci + 1].x - smooth[ci].x;
+        final dz = smooth[ci + 1].z - smooth[ci].z;
+        final segL = math.sqrt(dx * dx + dz * dz);
+        if (cAcc + segL >= s || segL <= 1e-9) break;
+        cAcc += segL;
+        ci++;
+      }
+      final a = smooth[ci], b = smooth[ci + 1];
+      final dx = b.x - a.x, dz = b.z - a.z;
+      final segL = math.sqrt(dx * dx + dz * dz);
+      final f = segL > 1e-9 ? ((s - cAcc) / segL).clamp(0.0, 1.0) : 0.0;
+      outPos.setValues(a.x + dx * f, bodyY, a.z + dz * f);
+      if (segL > 1e-9) {
+        outTan[0] = dx / segL;
+        outTan[1] = dz / segL;
+      }
+    }
+
+    final pos = Vector3.zero();
+    final tan = [0.0, 1.0];
+    // Модель ориентируем ПРОТИВ касательной (она идёт от головы к хвосту) —
+    // иначе вся змейка едет задом наперёд.
+    double yawOf() => math.atan2(-tan[0], -tan[1]);
+
+    void put(GlbParts parts, List<Material> mats, double sCenter) {
+      sampleAt(sCenter.clamp(0.0, arc), pos, tan);
+      _placeParts(parts, mats, pos, yawOf(), scale, out);
+    }
+
+    // Голова + шея (в 1-м лице головные звенья у камеры не рисуем).
+    var s = 0.0;
+    if (!fp) put(model.head, _headMats!, s + endSpans[0] * 0.5);
+    s += endSpans[0];
+    if (!fp) put(model.neck1, _neck1Mats!, s + endSpans[1] * 0.5);
+    s += endSpans[1];
+    put(model.neck2, _neck2Mats!, s + endSpans[2] * 0.5);
+    s += endSpans[2];
+    // Сегменты тела равномерно по середине.
+    if (segCount > 0) {
+      final step = midArc / segCount;
+      for (var k = 0; k < segCount; k++) {
+        put(model.segment, _segMats!, s + (k + 0.5) * step);
+      }
+      s += midArc;
+    }
+    // Переход хвоста + шип.
+    put(model.tail1, _tail1Mats!, s + endSpans[3] * 0.5);
+    s += endSpans[3];
+    put(model.tail, _tailMats!, s + endSpans[4] * 0.5);
   }
 
   /// Расставляет детали головы в системе координат «головы» (курс = _dispYaw).
@@ -1036,9 +1291,10 @@ class SnakeGame extends Engine3D {
 
   // ── Демо-превью (меню/настройки): общие параметры отображения ───────────────
 
-  /// Амплитуда бокового «извивания» тела. Единый вид ВЕЗДЕ (игра, меню,
-  /// настройки): лёгкая волна по телу и крупные глаза.
-  static const double _slitherAmp = 0.18;
+  /// Амплитуда бокового «извивания» тела. В ИГРЕ выключено (0) — тело идёт
+  /// ПРЯМО по своему пути, без бегущей боковой волны. В превью меню/настроек
+  /// оставляем лёгкую волну, чтобы витринная модель не выглядела замороженной.
+  double get _slitherAmp => _previewMode ? 0.18 : 0.0;
 
   /// Превью-режим: голова рисуется всегда (даже в «1-м лице»), плюс демо-камеры.
   bool _previewMode = false;
@@ -1083,7 +1339,7 @@ class SnakeGame extends Engine3D {
     _waves.clear();
     _apple = Cell(c, z0 + 3);
     gameOver.value = false;
-    paused.value = false;
+    paused = false;
     won.value = false;
   }
 
@@ -1134,7 +1390,7 @@ class SnakeGame extends Engine3D {
     _waves.clear();
     _apple = const Cell(-99, -99); // еда вне кадра — только змейка
     gameOver.value = false;
-    paused.value = false;
+    paused = false;
     won.value = false;
   }
 

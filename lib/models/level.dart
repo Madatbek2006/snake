@@ -292,7 +292,9 @@ const List<SnakeLevel> kLevels = [
     gridW: 21,
     gridH: 21,
     spawnX: 10,
-    spawnZ: 18,
+    // z=16, не глубже: стартовый хвост теперь 4 клетки (z+1..z+4) и должен
+    // умещаться в зале (z ≤ 20); курс — сквозь проход x=9..11 в ряду z=15.
+    spawnZ: 16,
     obstacles: [
       // Ряд z=5 (проходы: x=0, 9..11, 20).
       LevelObstacle.rock(1, 5, w: 2),

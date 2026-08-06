@@ -3,6 +3,7 @@ import 'package:tiny3d/engine/engine_view.dart';
 
 import '../game/snake_game.dart';
 import '../models/level.dart';
+import '../models/snake_view.dart';
 import '../state/settings_store.dart';
 import '../theme.dart';
 import 'control_tutorial.dart';
@@ -113,7 +114,7 @@ class _GamePageState extends State<GamePage> {
               child: Padding(
                 padding: const EdgeInsets.all(14),
                 child: ValueListenableBuilder<bool>(
-                  valueListenable: _game.paused,
+                  valueListenable: _game.pausedListenable,
                   builder: (context, p, _) => _IconBtn(
                     icon: p ? Icons.play_arrow : Icons.pause,
                     onTap: _game.togglePause,
@@ -134,11 +135,11 @@ class _GamePageState extends State<GamePage> {
             ),
           ),
 
-          // Пауза.
+          // Пауза: диалог с продолжением, рестартом, меню и выбором вида.
           ValueListenableBuilder<bool>(
-            valueListenable: _game.paused,
+            valueListenable: _game.pausedListenable,
             builder: (context, paused, _) =>
-                paused ? const _CenterBadge(text: 'ПАУЗА') : const SizedBox(),
+                paused ? PausePanel(game: _game) : const SizedBox(),
           ),
 
           // Проигрыш.
@@ -278,28 +279,162 @@ class _HintBar extends StatelessWidget {
   }
 }
 
-class _CenterBadge extends StatelessWidget {
-  const _CenterBadge({required this.text});
-  final String text;
+/// Диалог паузы: затемнение (тапы в игру не проходят; тап по фону —
+/// продолжить), выбор вида камеры и кнопки Продолжить / Заново / Меню.
+class PausePanel extends StatelessWidget {
+  const PausePanel({super.key, required this.game});
+  final SnakeGame game;
+
+  static const List<(SnakeView, IconData, String)> _kViews = [
+    (SnakeView.firstPerson, Icons.visibility_rounded, 'От 1-го лица'),
+    (SnakeView.thirdPerson, Icons.videocam_rounded, 'От 3-го лица'),
+    (SnakeView.topDown, Icons.grid_view_rounded, 'Сверху (2.5D)'),
+  ];
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 14),
-        decoration: BoxDecoration(
-          color: kPanel,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0x5537E0C8)),
-        ),
-        child: Text(
-          text,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 30,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 4,
+    return Positioned.fill(
+      // Барьер: гасит тапы-повороты; тап мимо панели — продолжить игру.
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: game.togglePause,
+        child: Container(
+          color: const Color(0x990A1622),
+          alignment: Alignment.center,
+          // Тапы ПО панели не должны закрывать диалог.
+          child: GestureDetector(
+            onTap: () {},
+            child: Container(
+              margin: const EdgeInsets.all(24),
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+              decoration: BoxDecoration(
+                color: const Color(0xF20C1E2A),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: const Color(0x5537E0C8)),
+                boxShadow: const [
+                  BoxShadow(
+                      color: Color(0x66000000),
+                      blurRadius: 30,
+                      spreadRadius: 4),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'ПАУЗА',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 4,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  const Text('Вид камеры',
+                      style:
+                          TextStyle(color: Color(0xFF9FB6C6), fontSize: 13)),
+                  const SizedBox(height: 10),
+                  // Выбор вида: применяется сразу (камера прилипает к режиму).
+                  ValueListenableBuilder<SnakeView>(
+                    valueListenable: game.view,
+                    builder: (context, v, _) => Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final o in _kViews)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: _ViewOption(
+                              icon: o.$2,
+                              label: o.$3,
+                              selected: v == o.$1,
+                              onTap: () => game.setView(o.$1),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 10,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      PanelButton(
+                        icon: Icons.home_rounded,
+                        label: 'Меню',
+                        primary: false,
+                        onTap: () => Navigator.of(context).maybePop(),
+                      ),
+                      PanelButton(
+                        icon: Icons.refresh,
+                        label: 'Заново',
+                        primary: false,
+                        onTap: game.restart, // _resetGame снимает паузу сам
+                      ),
+                      PanelButton(
+                        icon: Icons.play_arrow_rounded,
+                        label: 'Продолжить',
+                        primary: true,
+                        onTap: game.togglePause,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Строка выбора вида камеры в диалоге паузы (radio-стиль, как в настройках).
+class _ViewOption extends StatelessWidget {
+  const _ViewOption({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 240,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0x2237E0C8) : kPanel,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? kAccent : kPanelBorder,
+            width: selected ? 2 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(icon,
+                color: selected ? kAccent : const Color(0xFF7F9BB0), size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(label,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: selected ? Colors.white : const Color(0xFFCADCE8),
+                    fontSize: 15,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  )),
+            ),
+            if (selected)
+              const Icon(Icons.check_rounded, color: kAccent, size: 18),
+          ],
         ),
       ),
     );
