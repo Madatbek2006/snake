@@ -1,0 +1,30 @@
+{
+ "materials": {
+  "Blue Light.001__baked": {
+   "unlit": true,
+   "emissionStrength": 25.0,
+   "emission": [
+    0.151,
+    0.9637,
+    1.0
+   ]
+  },
+  "Body__baked": {
+   "unlit": false,
+   "emissionStrength": 0.0
+  },
+  "Gold Light__baked": {
+   "unlit": false,
+   "emissionStrength": 0.0
+  }
+ },
+ "lamps": [],
+ "world": {
+  "color": [
+   0.0509,
+   0.0509,
+   0.0509
+  ],
+  "strength": 1.0
+ }
+}
