@@ -3,8 +3,11 @@ import 'dart:ui' show Color;
 
 import 'package:tiny3d/build/object3d.dart';
 import 'package:tiny3d/build/scene_builder.dart';
+import 'package:tiny3d/render/glb_loader.dart';
+import 'package:tiny3d/render/mesh.dart';
 
 import '../models/level.dart';
+import '../state/landscape_store.dart';
 import 'snake_geometry.dart';
 
 /// ============================================================================
@@ -39,9 +42,13 @@ class ArenaGeometry {
 /// Строит статический мир уровня: пол по форме поля, стены по контуру, декор
 /// препятствий, окружение за полем. Только визуал — игровой логики не касается.
 class ArenaBuilder {
-  ArenaBuilder(this.geo, this.level);
+  ArenaBuilder(this.geo, this.level, {this.landscape});
   final ArenaGeometry geo;
   final SnakeLevel? level;
+
+  /// Рельеф из Blender (tools/blender/build_landscape.py), уже загруженный
+  /// вызывающим. null — рисуем запасной примитивный рельеф.
+  final GlbParts? landscape;
 
   /// Собирает [World] со всей статической геометрией уровня.
   World build() {
@@ -119,21 +126,54 @@ class ArenaBuilder {
 
     // Равнина: верх на −0.5 — пол арены (низ его плиты как раз на −0.5)
     // возвышается над ней плато. Размер с запасом за границу тумана.
-    final plain = Object3D.box(240, 0.5, 240).at(0, -0.75, 0);
+    // Сплошная гладь, НЕ шахматка: клетки — язык игрового поля, и когда ими
+    // размечен весь мир, поле перестаёт читаться (проверено и отклонено).
+    //
+    // С BLENDER-РЕЛЬЕФОМ РАВНИНА УХОДИТ ГЛУБОКО ВНИЗ. Рельеф (tools/blender/
+    // build_landscape.py) — сплошной хайтфилд 240×240, у которого высота
+    // нигде не опускается ниже нуля: его плоские участки И ЕСТЬ земля (у воды
+    // и льда это вообще почти вся карта — «море», из которого торчат острова).
+    // Значит видимая поверхность — рельеф, а равнина ему не нужна.
+    //
+    // Но и убирать её нельзя: она страхует от дыр там, где рельефа не хватило.
+    // Оставляем её ПОДЛОЖКОЙ на глубине: верх на −1.5 против нуля рельефа
+    // (в игре −0.48), зазор ровно 1.02 юнита. Прежние 0.02 давали 9 младших
+    // бит буфера глубины на 60 метрах и 4 на 90 — две разноцветные плоскости
+    // мерцали по всей дальней земле; 1.02 юнита это уже больше двух сотен.
+    final plainTop = landscape != null ? -1.5 : -0.5;
+    final plain = Object3D.box(240, 0.5, 240).at(0, plainTop - 0.25, 0);
     b.add(kind == LevelSurround.lava
         ? plain.emissive(base) // лава светится сама
         : plain.color(base));
 
+    // Классика — намеренно пустая гладь: строгий «неон в ночи», рельеф ей
+    // чужой. Природа — только у уровней: настоящий Blender-рельеф, а при его
+    // отсутствии — запасные примитивные горы.
+    if (lvl != null) {
+      if (landscape != null) {
+        _addLandscapeMesh(b, landscape!);
+      } else {
+        _buildLandscape(b, lvl, shade);
+      }
+    }
+
     // Рассеянный декор кольцом вокруг поля (детерминированный сид).
     final rnd = math.Random(555 + (lvl?.index ?? -1) * 77);
     final marginX = geo.halfW + 2.5, marginZ = geo.halfD + 2.5;
-    const groundY = -0.5; // верх равнины
+    const groundY = -0.5; // верх равнины — земля под декором в любом случае
     var placed = 0, tries = 0;
     final want = kind == LevelSurround.water ? 0 : 34;
+    // Радиус разброса ОДИН и тот же с рельефом и без. Раньше с рельефом его
+    // резали до 32 — «дальше начинаются холмы, деревья утонут в склонах». По
+    // замеру профиля это не так: рельеф плоский первые 60 юнитов (максимум
+    // 3 юнита ряби), горы поднимаются только на 60..80. На 52 деревья стоят на
+    // равнине, а не в склоне, и заполняют средний план, который иначе читается
+    // пустым.
+    const scatterR = 52.0;
     while (placed < want && tries < 400) {
       tries++;
-      final x = (rnd.nextDouble() * 2 - 1) * 52;
-      final z = (rnd.nextDouble() * 2 - 1) * 52;
+      final x = (rnd.nextDouble() * 2 - 1) * scatterR;
+      final z = (rnd.nextDouble() * 2 - 1) * scatterR;
       if (x.abs() < marginX && z.abs() < marginZ) continue; // не на поле
       placed++;
       switch (kind) {
@@ -199,6 +239,132 @@ class ArenaBuilder {
               .color(const Color(0xFFDCEFF8)));
         case LevelSurround.water:
           break; // чистая гладь
+      }
+    }
+  }
+
+  /// Рельеф из Blender: части GLB режутся на чанки 4×4 по XZ — иначе весь
+  /// ландшафт был бы одним объектом и не отсекался бы фрустумом (10 тыс.
+  /// треугольников в каждом кадре, включая закамерные).
+  ///
+  /// Материалы: запечённые текстуры пояса; светящийся пояс (лава) манифест
+  /// помечает unlit — такой рисуем сплошным самосветом цвета текстуры.
+  void _addLandscapeMesh(SceneBuilder b, GlbParts land) {
+    // Якорь высоты — КОНСТАНТА, не bounds: рельеф построен от нулевой высоты,
+    // её и сажаем чуть выше равнины (−0.5). По bounds якорить нельзя: впадина
+    // в шуме сдвинула бы ВЕСЬ рельеф вверх и накрыла арену (было).
+    const lift = -0.48;
+
+    const chunks = 4;
+    final cellW = 2 * 122.0 / chunks; // рельеф ±120, с запасом
+    for (final part in land.parts) {
+      // Цвет пояса — из манифеста ландшафта (однотонный, без текстур).
+      final band = landscapeBands?[part.materialName];
+      final color = band?.color ?? const Color(0xFF4A5A50);
+      // Раскладываем треугольники по чанкам центроидом.
+      final buckets =
+          List.generate(chunks * chunks, (_) => <MeshTriangle>[]);
+      for (final tri in part.mesh.triangles) {
+        final cx =
+            (tri.a.position.x + tri.b.position.x + tri.c.position.x) / 3;
+        final cz =
+            (tri.a.position.z + tri.b.position.z + tri.c.position.z) / 3;
+        final ix = ((cx + 122.0) / cellW).floor().clamp(0, chunks - 1);
+        final iz = ((cz + 122.0) / cellW).floor().clamp(0, chunks - 1);
+        buckets[iz * chunks + ix].add(tri);
+      }
+      for (final bucket in buckets) {
+        if (bucket.isEmpty) continue;
+        final o = Object3D.fromTriangles(bucket).at(0, lift, 0);
+        b.add((band?.unlit ?? false) ? o.emissive(color) : o.color(color));
+      }
+    }
+  }
+
+  /// ПРИРОДНЫЙ РЕЛЬЕФ вокруг уровня: мир не плоский лист — за ареной холмы,
+  /// на горизонте горный хребет (или его тематический аналог: вулканы у лавы,
+  /// айсберги во льдах, острова на воде). Всё из низкополигональных
+  /// примитивов, в духе самой игры; на игровую логику не влияет.
+  ///
+  /// Два кольца:
+  ///   • ближнее (за краем поля до ~35) — пологие холмы: приплюснутые сферы,
+  ///     утопленные в равнину, земля перестаёт быть «прямой»;
+  ///   • дальнее (45..85, глубже границы тумана) — хребет: крупные пики,
+  ///     туман съедает их основания, и горизонт выглядит далёким.
+  void _buildLandscape(
+      SceneBuilder b, SnakeLevel lvl, Color Function(Color, double) shade) {
+    final kind = lvl.surround;
+    final rnd = math.Random(910 + lvl.index * 31);
+    const groundY = -0.5;
+    final marginX = geo.halfW + 5.0, marginZ = geo.halfD + 5.0;
+
+    // Палитры рельефа по теме.
+    final hillColor = switch (kind) {
+      LevelSurround.forest => lvl.foliage,
+      LevelSurround.rocks => lvl.rock,
+      LevelSurround.lava => lvl.rock,
+      LevelSurround.ice => const Color(0xFFB9D8E8),
+      LevelSurround.water => lvl.foliage,
+    };
+    final peakColor = switch (kind) {
+      LevelSurround.forest => shade(lvl.rock, 0.9),
+      LevelSurround.rocks => lvl.rock,
+      LevelSurround.lava => shade(lvl.rock, 0.8),
+      LevelSurround.ice => const Color(0xFFCFE6F2),
+      LevelSurround.water => shade(lvl.rock, 0.9),
+    };
+
+    // ── Ближние холмы ───────────────────────────────────────────────────────
+    // У воды/льда «холм» — это остров/льдина: реже и ниже.
+    final waterKind =
+        kind == LevelSurround.water || kind == LevelSurround.ice;
+    final hillCount = waterKind ? 7 : 12;
+    var placed = 0, tries = 0;
+    while (placed < hillCount && tries < 200) {
+      tries++;
+      final x = (rnd.nextDouble() * 2 - 1) * 35;
+      final z = (rnd.nextDouble() * 2 - 1) * 35;
+      if (x.abs() < marginX && z.abs() < marginZ) continue;
+      placed++;
+      final r = 3.0 + rnd.nextDouble() * 4.5;
+      final squash = waterKind ? 0.25 : 0.35 + rnd.nextDouble() * 0.15;
+      // Сфера утоплена: наружу торчит пологий купол, никаких «шаров на полу».
+      b.add(Object3D.sphere(radius: r, sectors: 10, rings: 7)
+          .at(x, groundY - r * (1 - squash) * 0.9, z)
+          .scale(1.0, 1.0, 0.8 + rnd.nextDouble() * 0.4)
+          .rotation(yaw: rnd.nextDouble() * math.pi)
+          .color(shade(hillColor, 0.7 + rnd.nextDouble() * 0.45)));
+    }
+
+    // ── Дальний хребет ──────────────────────────────────────────────────────
+    // Пики по кольцу с рваным шагом; у высоких — снежная шапка (кроме лавы:
+    // там вместо снега светящееся жерло).
+    final peaks = 9 + rnd.nextInt(4);
+    for (var i = 0; i < peaks; i++) {
+      final ang = (i + rnd.nextDouble() * 0.7) * 2 * math.pi / peaks;
+      final dist = 48.0 + rnd.nextDouble() * 34.0;
+      final x = math.cos(ang) * dist;
+      final z = math.sin(ang) * dist;
+      final h = 9.0 + rnd.nextDouble() * 14.0;
+      final r = h * (0.55 + rnd.nextDouble() * 0.3);
+      final tone = shade(peakColor, 0.6 + rnd.nextDouble() * 0.5);
+      // Пирамида, а не конус: грубые грани читаются «горой» и издалека.
+      b.add(Object3D.pyramid(base: r * 2, height: h)
+          .at(x, groundY + h / 2, z)
+          .rotation(yaw: rnd.nextDouble() * math.pi)
+          .color(tone));
+      if (kind == LevelSurround.lava && rnd.nextDouble() < 0.5) {
+        // Вулкан: раскалённое жерло на вершине.
+        b.add(Object3D.sphere(radius: r * 0.16, sectors: 7, rings: 5)
+            .at(x, groundY + h * 0.99, z)
+            .emissive(const Color(0xFFFF9A2C)));
+      } else if ((kind == LevelSurround.forest || kind == LevelSurround.ice) &&
+          h > 15) {
+        // Снежная шапка на высоких пиках — только там, где ей место:
+        // в лесных горах и во льдах. На пустынной пирамиде снег нелеп.
+        b.add(Object3D.pyramid(base: r * 0.8, height: h * 0.32)
+            .at(x, groundY + h * 0.84, z)
+            .color(const Color(0xFFE8F2F8)));
       }
     }
   }
