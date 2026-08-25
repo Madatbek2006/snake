@@ -3,9 +3,15 @@ import 'package:flutter/widgets.dart';
 import 'app.dart';
 import 'state/audio_store.dart';
 import 'state/model_store.dart';
+import 'state/platform_gpu.dart';
 import 'state/settings_store.dart';
 
-void main() {
+Future<void> main() async {
+  // Бэкенд рендера выясняем ДО первого кадра и это ЕДИНСТВЕННОЕ, чего ждём:
+  // GraphicsSettings фиксируются в конструкторе игры, задним числом их не
+  // поменять. Один вызов канала — доли миллисекунды.
+  WidgetsFlutterBinding.ensureInitialized();
+  await detectRenderBackend();
   runApp(const SnakeApp());
   // Загружаем сохранённые настройки В ФОНЕ — не блокируем первый кадр (иначе
   // зависший плагин мог бы оставить чёрный экран). Когда prefs готовы, значения
