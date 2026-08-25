@@ -26,10 +26,8 @@ class SnakeModel {
   final GlbParts tail;
 }
 
-/// Использовать ли робо-модель из Blender В ИГРЕ (тело/меню). false — игра
-/// рисует СТАРУЮ процедурную змейку (труба + голова, красится по скину), а
-/// GLB-модель остаётся доступной в разделе «Превью». Переключатель на будущее.
-const bool kUseRobotModel = false;
+/// Использовать ли 3D-модель из Blender В ИГРЕ (тело/меню).
+const bool kUseRobotModel = true;
 
 /// Загруженная модель (null, пока не готова / если не удалось).
 SnakeModel? gSnakeModel;

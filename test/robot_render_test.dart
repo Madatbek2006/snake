@@ -91,18 +91,20 @@ void main() {
         man.materialFor(p, fallback: const Color(0xFF505050));
 
     final objs = <GameObject3D>[];
-    final bodyY = 0.78 * scale * 0.5;
+    final bodyY = (seg.boundsMax.y - seg.boundsMin.y) * scale * 0.5;
     // Игровая ориентация: модель смотрит ПРОТИВ касательной. Здесь цепочка
     // растёт вдоль +X от головы к хвосту → касательная +X → yaw = atan2(-1,0).
     final yawBody = math.atan2(-1, 0) + yawOff + (headFlip ? math.pi : 0);
 
     void place(GlbParts parts, double x) {
+      // Как в игре: брюхо на пол по СОБСТВЕННОЙ высоте детали.
+      final y = (parts.boundsMax.y - parts.boundsMin.y) * 0.5 * scale;
       for (final p in parts.parts) {
         objs.add(GameObject3D(
           mesh: p.mesh,
           material: matFor(p),
           transform: Transform3D(
-              position: Vector3(x, bodyY, 0),
+              position: Vector3(x, y, 0),
               yaw: yawBody,
               scale: Vector3(scale, scale, scale)),
         )..updateWorldBounds());
@@ -123,8 +125,8 @@ void main() {
     put(head);
     put(neck1);
     put(neck2);
-    const N = 12;
-    final pitch = lenOf(seg) * 0.82;
+    const N = 7;
+    final pitch = lenOf(seg) * 0.98; // как в игре: бусины почти встык
     for (var i = 0; i < N; i++) {
       place(seg, s + (i + 0.5) * pitch);
     }
@@ -134,7 +136,7 @@ void main() {
 
     final cx = s * 0.5;
     final cam = Camera3D.free(
-      eye: Vector3(cx - 1.5, 3.2, 5.5),
+      eye: Vector3(cx, 4.4, 8.0),
       lookAt: Vector3(cx, bodyY, 0),
       fovY: 55 * math.pi / 180,
       near: 0.1,

@@ -1,19 +1,26 @@
 {
  "materials": {
-  "Blue Light.001__baked": {
-   "unlit": true,
-   "emissionStrength": 25.0,
-   "emission": [
-    0.151,
-    0.9637,
-    1.0
-   ]
-  },
-  "Body__baked": {
+  "EyePupil__baked": {
    "unlit": false,
    "emissionStrength": 0.0
   },
-  "Gold Light__baked": {
+  "EyeWhite__baked": {
+   "unlit": false,
+   "emissionStrength": 0.0
+  },
+  "Material__baked": {
+   "unlit": false,
+   "emissionStrength": 0.0
+  },
+  "Material.001__baked": {
+   "unlit": false,
+   "emissionStrength": 0.0
+  },
+  "Material.002__baked": {
+   "unlit": false,
+   "emissionStrength": 0.0
+  },
+  "SnakeGreen__baked": {
    "unlit": false,
    "emissionStrength": 0.0
   }

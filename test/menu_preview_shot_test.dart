@@ -11,6 +11,7 @@ import 'package:vector_math/vector_math_64.dart';
 
 import 'package:snake/game/snake_game.dart';
 import 'package:snake/models/snake_view.dart';
+import 'package:snake/state/model_store.dart';
 
 /// Скриншот превью-змейки главного меню БЕЗ браузера: тот же demo-режим, что в
 /// LiveSnakePreview (bare, прозрачный фон), аспект как у виджета 360×150.
@@ -18,6 +19,11 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('menu preview render', () async {
+    // В приложении модель грузится фоном на старте (main.dart), поэтому к
+    // моменту показа превью она уже есть. Без явного ожидания тест снимал бы
+    // ЗАПАСНУЮ процедурную трубу и не показывал бы то, что видит игрок.
+    await loadSnakeModel();
+
     final game = SnakeGame(demo: true, demoView: SnakeView.topDown);
     await game.onLoad();
     final steps =
