@@ -1,7 +1,9 @@
 import 'dart:math' as math;
+import 'dart:typed_data' show Uint32List;
 import 'dart:ui' show Color, FilterQuality;
 
 import 'package:flutter/foundation.dart' show ValueNotifier;
+import 'package:flutter/painting.dart' show HSVColor;
 import 'package:flutter/services.dart'
     show LogicalKeyboardKey, KeyEvent, KeyDownEvent;
 import 'package:flutter/widgets.dart' show KeyEventResult;
@@ -12,9 +14,11 @@ import 'package:tiny3d/build/scene_builder.dart';
 import 'package:tiny3d/camera3d.dart';
 import 'package:tiny3d/engine3d.dart';
 import 'package:tiny3d/math/transform3d.dart';
+import 'package:tiny3d/render/blob_shadow.dart';
 import 'package:tiny3d/render/cpu_texture.dart';
 import 'package:tiny3d/render/glb_loader.dart';
 import 'package:tiny3d/render/mesh.dart';
+import 'package:tiny3d/render/post_process.dart';
 import 'package:tiny3d/render/renderer3d.dart' show ShadingMode;
 import 'package:tiny3d/settings/graphics_settings.dart';
 import 'package:tiny3d/systems/particles3d.dart';
@@ -26,7 +30,9 @@ import '../models/level.dart';
 import '../models/snake_skin.dart';
 import '../models/snake_view.dart';
 import '../state/audio_store.dart';
+import '../state/landscape_store.dart';
 import '../state/model_store.dart';
+import '../state/platform_gpu.dart';
 import 'arena_builder.dart';
 import 'snake_geometry.dart';
 
@@ -57,16 +63,23 @@ class SnakeGame extends Engine3D {
     this.demo = false,
     SnakeView demoView = SnakeView.topDown,
     this.demoArena = false,
+    this.classicSize = 15,
   })  : skin = skin ?? kSnakeSkins.first,
         _initialView = view,
         _demoView = demoView,
         super(graphics: _graphicsFor(level, demo, demoArena));
 
-  /// Выбранная в настройках расцветка змейки.
-  final SnakeSkin skin;
+  /// Выбранная в настройках расцветка змейки. Не final: превью и настройки
+  /// меняют её на лету через [setSkin].
+  SnakeSkin skin;
 
   /// Уровень режима «Уровни» (ландшафт/препятствия/цель). null — классика.
   final SnakeLevel? level;
+
+  /// Сторона квадратного поля в классике (в уровнях размер берётся у уровня).
+  /// Значение приходит из настроек; превью и демо оставляют 15 — их позы и
+  /// маршрут-петля рассчитаны на эту сетку.
+  final int classicSize;
 
   /// Начальный вид камеры (из настроек).
   final SnakeView _initialView;
@@ -123,33 +136,120 @@ class SnakeGame extends Engine3D {
   }();
 
   static GraphicsSettings _snakeGraphics(SnakeLevel? level) => GraphicsSettings(
-        // Разрешение софт-рендера: 600 вместо 720 — на треть меньше пикселей,
-        // растеризация ~в 1.4× дешевле (на web/софт-пути заметный прирост FPS),
-        // при этом на стилизованной low-poly-картинке разница почти не видна.
-        resolutionHeight: 600,
+        // 720p вместо 600: кадр растягивается на экран, и при 600 грани модели
+        // рассыпались в лесенку. Выше не идём НАМЕРЕННО — там, где GPU нет
+        // (web, старые устройства), движок молча откатывается на софт-
+        // растеризатор, а тот по бенчу [perf_bench_test] даёт 12.8 мс на 720p
+        // (потолок 78 fps) против 20+ мс на 900p, то есть ниже 60.
+        resolutionHeight: 720,
+        // Аппаратный путь рисует В РАЗЫ дешевле — ему отдаём высоту сильно выше
+        // софтовой: прежде кадр 720p растягивался на экран ~3.6× по стороне, и
+        // модель рассыпалась «пикселями» независимо от её сетки.
+        //
+        // 1100, а НЕ 1600: 1600 давало 7.1× пикселей против прежних 600. Плюс
+        // постоянные рендер-цели (3 цветных + 3 пост + линейная глубина +
+        // свечение) весили на 1600p ~53 МБ против ~4 МБ раньше — телефон уходил
+        // в memory warning и дёргался. 1100 срезает их вдвое, а лесенка на
+        // low-poly-гранях на такой высоте уже не читается.
+        resolutionHeightGpu: 1100,
+        // Сглаживание: у GPU-пути есть честный 4× MSAA, и он молча отключается
+        // там, где железо не тянет (софт-путь его просто игнорирует — лишней
+        // цены нет). Лесенка на гранях low-poly — главное, что выдавало
+        // «дешёвую» картинку.
+        //
+        // Промежуточной ступени нет: [MsaaMode] знает только off и x4, потому
+        // что flutter_gpu принимает лишь sampleCount 1 или 4. Оставляем x4 —
+        // на tile-архитектуре (Metal/Impeller) фрагментный шейдер всё равно
+        // считается раз на пиксель, а multisample-цель живёт в тайловой памяти
+        // и наружу уходит только resolve. Экономию берём высотой кадра.
+        msaa: MsaaMode.x4,
         shadingMode: ShadingMode.gouraud,
         filterQuality: FilterQuality.high,
         fovY: 70 * math.pi / 180,
         near: 0.1,
-        far: 140,
-        ambient: 0.55,
-        sunWeight: 0.6,
-        sunDirection: Vector3(-0.4, -1.0, -0.35),
+        // Дальняя плоскость обязана вмещать рельеф ЦЕЛИКОМ. Он квадратный,
+        // ±120 по осям (build_landscape.py, SPAN), то есть 170 юнитов до
+        // угла. При far 140/150 углы горного кольца отсекались, и в дырах
+        // просвечивало небо — горы выглядели дырявыми.
+        far: 190,
+        // Свет клампится в 1.0, поэтому ambient + sunWeight > 1 выжигало ВСЕ
+        // смотрящие вверх грани в один плоский тон (было 0.55+0.6=1.15) —
+        // огранка модели пропадала. Сумма ровно 1.0: макушка выходит в полный
+        // альбедо, борта живут на ambient.
+        //
+        // Числа подобраны по логотипу: там верхняя грань G≈175, борт G≈90,
+        // то есть контраст ≈1.9×. Значит борт должен получать примерно
+        // половину света макушки — это и даёт ambient 0.42 при sunWeight 0.58.
+        ambient: 0.42,
+        sunWeight: 0.58,
+        // Солнце почти отвесное с небольшим уклоном: на логотипе макушки бусин
+        // ровно яркие, а разделяются они бортами, а не градиентом по длине.
+        sunDirection: Vector3(-0.30, -0.94, -0.16),
+        // Тени от солнца ВЫКЛЮЧЕНЫ. Карта теней (1024²) подгоняется под bounds
+        // ВСЕЙ непрозрачной геометрии, а туда входит рельеф ±120: охват выходил
+        // 340 юнитов, то есть 0.33 юнита на тексель, и бусина тела шириной 1.19
+        // укладывалась в 3.6 текселя. Тень такого размера при PCF 2×2 то
+        // попадает в тексель, то нет — она моргала и рвалась на ходу. Под
+        // звеньями и так лежат blob-пятна ([_putShadow]), которые ту же работу
+        // делают без карты; двух теней на одном объекте не нужно.
+        sunShadows: false,
+        shadowStrength: 0.45,
+        // Пост-обработка кадра: плёночная кривая даёт спад в светах вместо
+        // жёсткого среза, свечение — ореолы вокруг неоновых кантов арены и
+        // яблока. Ровно то, чем офлайн-рендер логотипа отличался от игры.
+        //
+        // БЕЗ контура и впадин (outline/cavity). Они разделяли одинаковые
+        // бусины тела, но их цена — не проход по кадру, а [PostParams.needsDepth]:
+        // движок гонит ПОЛНЫЙ префасс глубины, то есть рисует всю непрозрачную
+        // геометрию второй раз за кадр в полном разрешении. Вместе с картой
+        // теней сцена рисовалась трижды. Бусины теперь разделяет зазор между
+        // звеньями (ov 0.96 / segPitch 0.98) и боковое затенение от солнца.
+        post: const PostParams(
+          filmic: true,
+          exposure: 1.12,
+          bloomStrength: 0.55,
+          bloomThreshold: 0.62,
+        ),
         // АППАРАТНЫЙ рендер (flutter_gpu/Impeller): свет и туман в шейдерах,
         // глубина и фильтрация — железо. Требует флагов манифеста (Info.plist /
         // AndroidManifest — включены в этом проекте). Где GPU недоступен
         // (web, старые устройства) — тихий откат на CPU-растеризатор (wasm/FFI).
-        renderBackend: RenderBackend.gpu,
+        //
+        // Кроме одного случая, который САМ НЕ ОТСЕКАЕТСЯ: Impeller на OpenGLES.
+        // Там flutter_gpu поднимается и молчит, но кадр приходит зеркальным по
+        // вертикали — у GL начало буфера в левом нижнем углу, а этот путь
+        // написан под левый верхний. Спросить бэкенд из Dart нечем, поэтому
+        // ответ приходит от натива (см. [detectRenderBackend]).
+        renderBackend:
+            gForceCpuRender ? RenderBackend.cpu : RenderBackend.gpu,
         textureFilter: TextureFilter.bilinear,
         backgroundTop: level?.bgTop ?? const Color(0xFF10233B),
         backgroundBottom: level?.bgBottom ?? const Color(0xFF244B63),
         backgroundGlow: 0.35,
         backgroundVignette: 0.35,
-        fogStart: 34,
-        fogEnd: 90,
+        // Туман настроен ПОД ПРОФИЛЬ Blender-рельефа, а не наугад. Рельеф
+        // плоский первые 60 юнитов (максимум 3 юнита ряби), а горный пояс
+        // поднимается на 60..80 (до 16 юнитов). При прежних 34..90 туман на
+        // этом поясе стоял уже 64%, а дальше 100% — горы тонули в белёсой
+        // стене, и весь средний план читался как пустота.
+        //
+        // 50..110: рябь ближнего плана уходит в дымку не раньше 50, горный
+        // пояс виден при 17..50% тумана, а край рельефа (120 по осям) сидит
+        // в сплошном тумане и не выдаёт себя обрывом.
+        fogStart: 50,
+        fogEnd: 110,
         fogColor: level?.fog ?? const Color(0xFF16273B),
         rasterThreads: 0,
       );
+
+  /// Пост-обработка для СОФТ-растеризатора: только экспозиция и плёночная
+  /// кривая, без свечения.
+  ///
+  /// Свечение на GPU — три полноэкранных прохода, два из них по половинной
+  /// стороне, то есть почти даром. На софт-пути это отдельный проход по кадру:
+  /// замерено +7.2 мс на 720p при 26.6 мс на всю сцену, то есть +27%. Кривая
+  /// же стоит около миллисекунды и держит ту же картинку по тону.
+  static const PostParams _softPost = PostParams(filmic: true, exposure: 1.12);
 
   /// Графика с учётом демо: «только змейка» (demo без арены) — ПРОЗРАЧНЫЙ фон
   /// (модель парит прямо на виджете, без карты и без прямоугольника) на
@@ -161,10 +261,15 @@ class SnakeGame extends Engine3D {
       return g.copyWith(
         transparentBackground: true,
         renderBackend: RenderBackend.cpu,
-        // Витрина-превью — маленький виджет (~160px). Рендерить его в 600p
-        // (как игру) — впустую: понижаем до 320p (в разы меньше пикселей на
-        // софт-конвейере), на мелком виджете разница не видна.
-        resolutionHeight: 320,
+        // Витрина-превью — маленький виджет (~160px). Рендерить его в 900p
+        // (как игру) — впустую: понижаем до 360p (в разы меньше пикселей на
+        // софт-конвейере), на мелком виджете разница не видна. MSAA у софт-
+        // растеризатора нет вовсе — снимаем, чтобы не вводить в заблуждение.
+        resolutionHeight: 360,
+        msaa: MsaaMode.off,
+        // Бэкенд здесь ЗАДАН софтовым, поэтому свечение снимаем сразу, не
+        // дожидаясь [_syncPostToBackend].
+        post: _softPost,
         backgroundGlow: 0,
         backgroundVignette: 0,
         fogStart: 0,
@@ -174,11 +279,27 @@ class SnakeGame extends Engine3D {
     return g;
   }
 
+  /// Подгоняет пост-обработку под ФАКТИЧЕСКИЙ бэкенд прошлого кадра.
+  ///
+  /// В игре бэкенд не выбирается настройками: [RenderBackend.gpu] — это только
+  /// просьба, и на web / старом железе / при неподошедшем шейдер-бандле движок
+  /// молча остаётся на софт-растеризаторе. Узнать об этом заранее нельзя (GPU
+  /// поднимается лениво, на первом кадре), поэтому смотрим на факт —
+  /// `stats.gpuActive` — и снимаем свечение, если кадр рисовал CPU.
+  ///
+  /// [Renderer3D.post] мутабельно ровно для таких подстроек. Первый кадр
+  /// пройдёт с софт-набором (GPU ещё не доказал себя) — на глаз это не ловится.
+  void _syncPostToBackend() {
+    if (!loaded) return;
+    final want = renderer3d.stats.gpuActive ? graphics.post : _softPost;
+    if (renderer3d.post != want) renderer3d.post = want;
+  }
+
   // ── Параметры сетки/арены ──────────────────────────────────────────────────
   /// Размер сетки: у уровня свой (карты разных размеров и форм), в классике и
   /// превью — 15×15.
-  late final int _gw = level?.gridW ?? 15;
-  late final int _gh = level?.gridH ?? 15;
+  late final int _gw = level?.gridW ?? classicSize;
+  late final int _gh = level?.gridH ?? classicSize;
 
   /// Уникальный ключ клетки (x, z) для множеств.
   int _key(int x, int z) => x * _gh + z;
@@ -281,14 +402,54 @@ class SnakeGame extends Engine3D {
   final Vector2 _zeroUv = Vector2.zero(); // общий UV (тело — сплошной цвет)
 
   // ── Робо-змея из Blender (если [gSnakeModel] загружена) ───────────────────────
-  // Кэш материалов частей GLB (по baseColor-текстуре каждой части).
+  // Кэш материалов частей GLB, ПЕРЕКРАШЕННЫХ под расцветку ([skin]). Сбрасывается
+  // в [setSkin] — иначе смена цвета в настройках не доезжала бы до модели.
   List<Material>? _segMats, _headMats, _tailMats;
   List<Material>? _neck1Mats, _neck2Mats, _tail1Mats;
+
+  // Все детали красятся ОДНИМ тоном ([SnakeSkin.bodyLight]) — змейка
+  // однотонная. Тёмный тон и тон головы из расцветки остаются только у
+  // запасной процедурной змейки ([kUseRobotModel] == false).
   // Пул объектов — переиспользуем каждый кадр (как сегменты тела раньше).
   final List<GameObject3D> _robotPool = [];
   int _robotUsed = 0;
-  // Масштаб модели под игровое тело (сегмент шириной 1.26 → ~1.0). Тюним.
-  static const double _robotScale = 0.8;
+
+  /// Пул мягких теней-пятен под звеньями. Штатный [Engine3D.shadows] здесь не
+  /// годится: он привязывает тень к ПОСТОЯННОМУ объекту, а звенья берутся из
+  /// пула и их число меняется с длиной змейки — снятая тень зависла бы на
+  /// старом месте. Поэтому ведём свой пул и ставим тени вручную.
+  final List<BlobShadow> _shadowPool = [];
+  int _shadowUsed = 0;
+
+  /// Поставить тень радиуса [r] под точку [pos] и добавить её в кадр.
+  /// Пятно печётся с радиусом 1, нужный размер даём масштабом — иначе на
+  /// каждый радиус пришлось бы держать свой пул.
+  void _putShadow(Vector3 pos, double r, List<GameObject3D> out) {
+    final BlobShadow sh;
+    if (_shadowUsed < _shadowPool.length) {
+      sh = _shadowPool[_shadowUsed];
+    } else {
+      // hardness выше стандартного: у мягкого пятна (0.35) почти вся плотность
+      // приходится на центр, который прячется ПОД звеном, и наружу выходит
+      // едва заметная кайма. Плотный диск с короткой растушёвкой читается как
+      // контактная тень с логотипа.
+      sh = BlobShadow.create(radius: 1.0, peakOpacity: 0.9, hardness: 0.8);
+      _shadowPool.add(sh);
+    }
+    _shadowUsed++;
+    // Тень кладём ПО СОЛНЦУ: она съезжает от звена по лучу и вытягивается
+    // вдоль него — как на логотипе, где пятно смещено от тела, а не сидит
+    // ровно под ним.
+    sh.follow(pos, groundY: 0, sunDirection: graphics.sunDirection);
+    sh.object.transform.scale.scale(r);
+    sh.object.updateWorldBounds();
+    out.add(sh.object);
+  }
+  // Масштаб модели под КЛЕТКУ поля ([_cell] = 1.5). Бусина модели шириной
+  // 0.975 при 1.2 даёт 1.17 мира = 0.78 клетки — ровно как змейка занимает
+  // клетку на логотипе (assets/logo.jpg). При 0.8 она выходила вдвое уже
+  // клетки и смотрелась худой ниткой.
+  static const double _robotScale = 1.2;
 
   /// Голова-«капля» из трёх перекрывающихся эллипсоидов: широкий затылок →
   /// сужающаяся округлая морда (как у настоящей змеи сверху).
@@ -357,7 +518,13 @@ class SnakeGame extends Engine3D {
           color: const Color(0xFF6C8CFF), intensity: 0.8, range: 40);
       return b.build();
     }
-    return ArenaBuilder(_geo, level).build();
+    // Blender-рельеф окружения — свой на тип уровня, кэшируется на сессию.
+    final land = level != null ? await loadLandscape(level!.surround) : null;
+    // Небо 360°: панорама в палитре уровня (горизонт сшит с туманом). Если
+    // не загрузилась — остаётся штатный градиент фона.
+    final sky = await loadSky(level?.index);
+    if (sky != null) environment = sky;
+    return ArenaBuilder(_geo, level, landscape: land).build();
   }
 
   @override
@@ -628,6 +795,7 @@ class SnakeGame extends Engine3D {
 
   @override
   void update(double dt) {
+    _syncPostToBackend();
     if (_ready && dt > 0) {
       final d = math.min(dt, 1 / 15);
       if (demo) {
@@ -1076,15 +1244,27 @@ class SnakeGame extends Engine3D {
 
   // ── Робо-змея: голова + цепочка сегментов + хвост из GLB ─────────────────────
 
-  /// Материалы частей GLB (у каждой части своя baseColor-текстура: тёмное тело /
-  /// золото). Строим по разу и кэшируем.
-  List<Material> _matsFor(GlbParts parts) =>
-      [for (final p in parts.parts) _materialFor(p)];
+  /// Имя материала ТЕЛА в GLB змейки — единственное, что красится расцветкой.
+  /// Глаза (`EyeWhite`/`EyePupil`) обязаны остаться контрастными при любом
+  /// выбранном цвете, иначе на тёмной змейке пропадает взгляд.
+  static const String _kBodyMaterial = 'SnakeGreen__baked';
+
+  /// Материалы частей GLB под цвет тела [tint]. Строим по разу на расцветку
+  /// и кэшируем в полях `_*Mats`.
+  List<Material> _matsFor(GlbParts parts, Color tint) =>
+      [for (final p in parts.parts) _materialFor(p, tint)];
 
   /// Материал части — через манифест движка ([BlenderSceneManifest]):
   /// запечённая текстура (точный вид Blender) либо сплошной самосвет для
   /// светящихся материалов. Без манифеста — текстура GLB / серый.
-  Material _materialFor(GlbPart p) {
+  ///
+  /// Часть ТЕЛА получает ту же текстуру, ПЕРЕКРАШЕННУЮ в [tint] (см.
+  /// [_tinted]). Красить сплошным цветом нельзя: в запечённую текстуру уложены
+  /// затенение и переход брюха, сплошная заливка съела бы всю проработку.
+  Material _materialFor(GlbPart p, Color tint) {
+    if (p.materialName == _kBodyMaterial && p.texture != null) {
+      return Material.textured(_tinted(p.texture!, tint));
+    }
     final man = gSnakeManifest;
     if (man != null) {
       return man.materialFor(p, fallback: const Color(0xFF505050));
@@ -1092,6 +1272,65 @@ class SnakeGame extends Engine3D {
     return p.texture != null
         ? Material.textured(p.texture!)
         : Material.color(const Color(0xFF505050));
+  }
+
+  /// Кэш перекрашенных текстур: ключ — исходная текстура и целевой цвет.
+  /// Без него каждая смена ползунка в настройках пересчитывала бы 512×512
+  /// текселей на каждую из шести деталей.
+  static final Map<(CpuTexture, int), CpuTexture> _tintCache = {};
+
+  /// Перекрашивает запечённую текстуру в [tint], СОХРАНЯЯ её светотень.
+  ///
+  /// Работаем в HSV: тон и насыщенность берём у целевого цвета целиком, а от
+  /// текселя оставляем только ЯРКОСТЬ — в ней и лежит вся запечённая
+  /// проработка (затенение боков, брюхо, кромки).
+  ///
+  /// Яркость нормируем по МАКСИМУМУ текстуры, а не по среднему: при нормировке
+  /// по среднему половина текселей вылезала за единицу и зажималась, цвет
+  /// упирался в границу гаммы, а плёночная кривая на клипнутых каналах уводила
+  /// тон — фиолетовый «Аметист» выходил малиновым. С максимумом самый светлый
+  /// тексель попадает ровно в выбранный цвет, остальные пропорционально
+  /// темнее: ничего не зажимается, и цвет на змейке тот же, что в кружке
+  /// настроек.
+  static CpuTexture _tinted(CpuTexture src, Color tint) {
+    final key = (src, tint.toARGB32());
+    final hit = _tintCache[key];
+    if (hit != null) return hit;
+
+    final target = HSVColor.fromColor(tint);
+    final n = src.pixels.length;
+    var maxV = 0;
+    for (var i = 0; i < n; i++) {
+      final p = src.pixels[i];
+      final mx = math.max((p >> 16) & 0xFF,
+          math.max((p >> 8) & 0xFF, p & 0xFF));
+      if (mx > maxV) maxV = mx;
+    }
+    final inv = 1.0 / math.max(maxV, 1);
+
+    final out = Uint32List(n);
+    for (var i = 0; i < n; i++) {
+      final p = src.pixels[i];
+      final a = p & 0xFF000000;
+      final mx = math.max((p >> 16) & 0xFF,
+          math.max((p >> 8) & 0xFF, p & 0xFF));
+      final v = (mx * inv * target.value).clamp(0.0, 1.0);
+      final c = HSVColor.fromAHSV(1, target.hue, target.saturation, v)
+          .toColor();
+      // [CpuTexture] хранит пиксель как 0xAABBGGRR (RGBA в памяти), а НЕ ARGB —
+      // см. CpuTexture.solid. Записанный в порядке ARGB фиолетовый выходил
+      // розовым: R и B менялись местами.
+      out[i] = a |
+          (c.b * 255).round() << 16 |
+          (c.g * 255).round() << 8 |
+          (c.r * 255).round();
+    }
+    final tex = CpuTexture(src.width, src.height, out)..generateMips();
+    // Кэш общий на процесс и растёт только при новых сочетаниях «текстура ×
+    // цвет»; ползунок цвета в настройках даёт их много — держим потолок.
+    if (_tintCache.length > 64) _tintCache.clear();
+    _tintCache[key] = tex;
+    return tex;
   }
 
   /// Пуловый объект робо-змеи с заданными мешем/материалом (без аллокаций).
@@ -1114,10 +1353,14 @@ class SnakeGame extends Engine3D {
   /// [yaw] и масштабом [scale].
   void _placeParts(GlbParts parts, List<Material> mats, Vector3 pos, double yaw,
       double scale, List<GameObject3D> out) {
+    // Брюхом на пол по СОБСТВЕННОЙ высоте детали: голова у логотипной модели
+    // ниже бусины тела, а хвост ещё ниже — общего уровня у них нет. Узел GLB
+    // центрирован на своих bounds, поэтому пол = половина высоты.
+    final y = (parts.boundsMax.y - parts.boundsMin.y) * 0.5 * scale;
     for (var i = 0; i < parts.parts.length; i++) {
       final g = _robotObj(parts.parts[i].mesh, mats[i]);
       g.transform
-        ..position.setFrom(pos)
+        ..position.setValues(pos.x, y, pos.z)
         ..yaw = yaw
         ..pitch = 0
         ..roll = 0
@@ -1134,20 +1377,30 @@ class SnakeGame extends Engine3D {
   void _buildRobotSnake(SnakeModel model, List<Vector3> smooth, double arc,
       Vector3 headPos, bool fp, List<GameObject3D> out) {
     _robotUsed = 0;
-    _segMats ??= _matsFor(model.segment);
-    _headMats ??= _matsFor(model.head);
-    _neck1Mats ??= _matsFor(model.neck1);
-    _neck2Mats ??= _matsFor(model.neck2);
-    _tail1Mats ??= _matsFor(model.tail1);
-    _tailMats ??= _matsFor(model.tail);
+    _shadowUsed = 0;
+    // Один тон на всю змейку — от головы до кончика хвоста. Кэш сбрасывает
+    // [setSkin], поэтому ??= достаточно.
+    final tone = skin.bodyLight;
+    _segMats ??= _matsFor(model.segment, tone);
+    _headMats ??= _matsFor(model.head, tone);
+    _neck1Mats ??= _matsFor(model.neck1, tone);
+    _neck2Mats ??= _matsFor(model.neck2, tone);
+    _tail1Mats ??= _matsFor(model.tail1, tone);
+    _tailMats ??= _matsFor(model.tail, tone);
 
     const scale = _robotScale;
-    final bodyY = 0.78 * scale * 0.5; // брюхо на полу
+    // Высота осевой линии — по бусине тела; каждая деталь всё равно садится
+    // брюхом на пол по своим bounds (см. [_placeParts]).
+    final bodyY =
+        (model.segment.boundsMax.y - model.segment.boundsMin.y) * scale * 0.5;
 
     // Длина звена в игровых юнитах — из bounds его GLB (ось длины — Z).
     double lenOf(GlbParts p) => (p.boundsMax.z - p.boundsMin.z) * scale;
-    // Звенья перекрываются на долю длины — на изгибах не видно щелей.
-    const ov = 0.86;
+    // Звенья стоят ПОЧТИ встык (перекрытие всего 4%). При прежних 14% голова,
+    // шея и хвост наезжали друг на друга и короткая змейка читалась одной
+    // гладкой сосиской без бусин. На логотипе звенья разделены — на изгибах
+    // они расходятся веером, и это часть образа, а не дефект.
+    const ov = 0.96;
     final endSpans = [
       lenOf(model.head) * ov,
       lenOf(model.neck1) * ov,
@@ -1165,7 +1418,9 @@ class SnakeGame extends Engine3D {
 
     // Середина — сегменты тела: сколько влезает, растёт с длиной змейки.
     final midArc = math.max(0.0, arc - endTotal);
-    final segPitch = lenOf(model.segment) * 0.82;
+    // Почти встык (0.98): бусины-«самородки» логотипа читаются отдельными,
+    // с щелями между ними; на изгибах цепочка веером — так и на логотипе.
+    final segPitch = lenOf(model.segment) * 0.98;
     final segCount = midArc <= 1e-6
         ? 0
         : (midArc / segPitch).round().clamp(1, 130);
@@ -1202,6 +1457,11 @@ class SnakeGame extends Engine3D {
     void put(GlbParts parts, List<Material> mats, double sCenter) {
       sampleAt(sCenter.clamp(0.0, arc), pos, tan);
       _placeParts(parts, mats, pos, yawOf(), scale, out);
+      // Контактная тень под звеном: на логотипе змейка «прибита» к полу мягким
+      // пятном, без него модель висит в воздухе. Пятно чуть шире звена —
+      // ровно по телу оно целиком пряталось бы под ним.
+      _putShadow(pos, (parts.boundsMax.x - parts.boundsMin.x) * 0.57 * scale,
+          out);
     }
 
     // Голова + шея (в 1-м лице головные звенья у камеры не рисуем).
@@ -1314,12 +1574,23 @@ class SnakeGame extends Engine3D {
 
   /// Сменить расцветку на лету (для превью — без пересоздания игры/сцены).
   void setSkin(SnakeSkin s) {
+    skin = s;
+    // Процедурная змейка (запасной путь при [kUseRobotModel] == false).
     _bodyMat = Material.color(s.bodyLight);
     _bodyMat2 = Material.color(s.bodyDark);
     _headMat = Material.color(s.head);
     _headBack.material = _headMat;
     _headMid.material = _headMat;
     _headSnout.material = _headMat;
+    // GLB-модель: материалы перекрашены под расцветку и закэшированы — роняем
+    // кэш, следующий кадр соберёт их заново уже в новом цвете. Без этого
+    // выбранный в настройках цвет до модели не доезжал вовсе.
+    _segMats = null;
+    _headMats = null;
+    _neck1Mats = null;
+    _neck2Mats = null;
+    _tail1Mats = null;
+    _tailMats = null;
   }
 
   /// Змейка стартует в верхнем-правом углу маршрута-прямоугольника.

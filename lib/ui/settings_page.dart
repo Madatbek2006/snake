@@ -173,6 +173,26 @@ class SettingsPage extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 18),
+            const _SectionHeader('Размер поля (классика)'),
+            // В режиме «Уровни» размер задаёт сам уровень — настройка на него
+            // не влияет, о чём и говорит подпись секции.
+            ValueListenableBuilder<int>(
+              valueListenable: gClassicSize,
+              builder: (context, size, _) => Column(
+                children: [
+                  for (final o in kClassicSizes)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: _ViewButton(
+                        label: '${o.$2}  ·  ${o.$1}×${o.$1}',
+                        selected: size == o.$1,
+                        onTap: () => gClassicSize.value = o.$1,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
             const _SectionHeader('Цвет змейки'),
             // Большой ЖИВОЙ предпросмотр выбранной расцветки (модель, как в игре).
             Center(

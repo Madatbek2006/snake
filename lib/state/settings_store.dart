@@ -29,6 +29,22 @@ final ValueNotifier<SnakeView> gView =
 /// Прогресс режима «Уровни»: индекс первого НЕпройденного уровня.
 final ValueNotifier<int> gLevelProgress = ValueNotifier<int>(0);
 
+/// Сторона квадратного поля в КЛАССИКЕ (в уровнях размер задаёт сам уровень).
+/// Только значения из [kClassicSizes].
+final ValueNotifier<int> gClassicSize = ValueNotifier<int>(15);
+
+/// Доступные размеры поля классики: (сторона, подпись).
+///
+/// Стороны НЕЧЁТНЫЕ — у поля должна быть ровно одна центральная клетка, в ней
+/// появляется змейка ([SnakeGame] берёт `размер ~/ 2`). При чётной стороне
+/// старт смещался бы от центра на полклетки.
+const List<(int, String)> kClassicSizes = [
+  (11, 'Малое'),
+  (15, 'Обычное'),
+  (21, 'Большое'),
+  (27, 'Огромное'),
+];
+
 /// Показана ли обучалка управлению (первый запуск — false).
 bool gTutorialSeen = false;
 
@@ -65,6 +81,7 @@ const String _kPrefVal = 'customVal';
 const String _kPrefView = 'viewMode';
 const String _kPrefLevel = 'levelProgress';
 const String _kPrefTutorial = 'tutorialSeen';
+const String _kPrefClassicSize = 'classicSize';
 
 /// Загружает сохранённые настройки и подписывает автосохранение на изменения.
 /// Вызывается один раз в [main] (в фоне — не блокирует первый кадр).
@@ -87,6 +104,11 @@ Future<void> loadSettings() async {
     }
     final lp = p.getInt(_kPrefLevel);
     if (lp != null) gLevelProgress.value = lp.clamp(0, kLevels.length);
+    final cs = p.getInt(_kPrefClassicSize);
+    // Принимаем только известный размер: список мог измениться между версиями.
+    if (cs != null && kClassicSizes.any((o) => o.$1 == cs)) {
+      gClassicSize.value = cs;
+    }
     gTutorialSeen = p.getBool(_kPrefTutorial) ?? false;
   } catch (_) {
     // Prefs недоступны — играем с дефолтами, без сохранения.
@@ -96,6 +118,7 @@ Future<void> loadSettings() async {
   gCustomHsv.addListener(_save);
   gView.addListener(_save);
   gLevelProgress.addListener(_save);
+  gClassicSize.addListener(_save);
 }
 
 void _save() {
@@ -108,6 +131,7 @@ void _save() {
   p.setDouble(_kPrefVal, hsv.value);
   p.setInt(_kPrefView, gView.value.index);
   p.setInt(_kPrefLevel, gLevelProgress.value);
+  p.setInt(_kPrefClassicSize, gClassicSize.value);
 }
 
 /// Отмечает обучалку пройденной (после первого показа).

@@ -23,7 +23,11 @@ class _GamePageState extends State<GamePage> {
   // Каждая партия создаётся с текущими настройками: расцветка + вид камеры,
   // плюс уровень (если выбран режим «Уровни»).
   late final SnakeGame _game = SnakeGame(
-      skin: currentSkin(), view: gView.value, level: widget.level);
+    skin: currentSkin(),
+    view: gView.value,
+    level: widget.level,
+    classicSize: gClassicSize.value,
+  );
 
   // Обучалка управлению показывается один раз (первый запуск). Пока она на
   // экране, змейка «заморожена» (game.hold), чтобы игрок спокойно прочитал.
@@ -45,7 +49,8 @@ class _GamePageState extends State<GamePage> {
   // Уровень пройден — двигаем прогресс (сохранится в prefs автоматически).
   void _onWon() {
     final lvl = widget.level;
-    if (_game.won.value && lvl != null &&
+    if (_game.won.value &&
+        lvl != null &&
         gLevelProgress.value < lvl.index + 1) {
       gLevelProgress.value = lvl.index + 1;
     }
@@ -155,24 +160,24 @@ class _GamePageState extends State<GamePage> {
             builder: (context, win, _) {
               if (!win) return const SizedBox();
               final lvl = widget.level;
-              final hasNext =
-                  lvl != null && lvl.index + 1 < kLevels.length;
+              final hasNext = lvl != null && lvl.index + 1 < kLevels.length;
               return _WinPanel(
                 game: _game,
                 level: lvl,
                 onNext: hasNext
                     ? () => Navigator.of(context).pushReplacement(
                         MaterialPageRoute(
-                            builder: (_) =>
-                                GamePage(level: kLevels[lvl.index + 1])))
+                          builder: (_) =>
+                              GamePage(level: kLevels[lvl.index + 1]),
+                        ),
+                      )
                     : null,
               );
             },
           ),
 
           // Обучалка управлению (только первый запуск).
-          if (_showTutorial)
-            ControlTutorial(onDismiss: _dismissTutorial),
+          if (_showTutorial) ControlTutorial(onDismiss: _dismissTutorial),
         ],
       ),
     );
@@ -215,8 +220,10 @@ class _ScorePanel extends StatelessWidget {
               style: const TextStyle(color: Color(0xFF9FB6C6), fontSize: 16),
             ),
           const SizedBox(width: 16),
-          const Text('рекорд',
-              style: TextStyle(color: Color(0xFF7F9BB0), fontSize: 12)),
+          const Text(
+            'рекорд',
+            style: TextStyle(color: Color(0xFF7F9BB0), fontSize: 12),
+          ),
           const SizedBox(width: 6),
           ValueListenableBuilder<int>(
             valueListenable: game.best,
@@ -313,74 +320,83 @@ class PausePanel extends StatelessWidget {
                 border: Border.all(color: const Color(0x5537E0C8)),
                 boxShadow: const [
                   BoxShadow(
-                      color: Color(0x66000000),
-                      blurRadius: 30,
-                      spreadRadius: 4),
+                    color: Color(0x66000000),
+                    blurRadius: 30,
+                    spreadRadius: 4,
+                  ),
                 ],
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    'ПАУЗА',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 26,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 4,
+              // Прокрутка, а не жёсткая колонка: в ЛАНДШАФТЕ экрана по высоте
+              // всего ~410 логических точек, а панели нужно ~420 — Flutter
+              // рисовал жёлто-чёрную полосу «BOTTOM OVERFLOWED BY 11 PIXELS».
+              // Со скроллом панель занимает столько, сколько есть, и при
+              // нехватке прокручивается вместо обрезки.
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'ПАУЗА',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 26,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 4,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 18),
-                  const Text('Вид камеры',
-                      style:
-                          TextStyle(color: Color(0xFF9FB6C6), fontSize: 13)),
-                  const SizedBox(height: 10),
-                  // Выбор вида: применяется сразу (камера прилипает к режиму).
-                  ValueListenableBuilder<SnakeView>(
-                    valueListenable: game.view,
-                    builder: (context, v, _) => Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (final o in _kViews)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: _ViewOption(
-                              icon: o.$2,
-                              label: o.$3,
-                              selected: v == o.$1,
-                              onTap: () => game.setView(o.$1),
+                    const SizedBox(height: 18),
+                    const Text(
+                      'Вид камеры',
+                      style: TextStyle(color: Color(0xFF9FB6C6), fontSize: 13),
+                    ),
+                    const SizedBox(height: 10),
+                    // Выбор вида: применяется сразу (камера прилипает к режиму).
+                    ValueListenableBuilder<SnakeView>(
+                      valueListenable: game.view,
+                      builder: (context, v, _) => Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final o in _kViews)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: _ViewOption(
+                                icon: o.$2,
+                                label: o.$3,
+                                selected: v == o.$1,
+                                onTap: () => game.setView(o.$1),
+                              ),
                             ),
-                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 10,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        PanelButton(
+                          icon: Icons.home_rounded,
+                          label: 'Меню',
+                          primary: false,
+                          onTap: () => Navigator.of(context).maybePop(),
+                        ),
+                        PanelButton(
+                          icon: Icons.refresh,
+                          label: 'Заново',
+                          primary: false,
+                          onTap: game.restart, // _resetGame снимает паузу сам
+                        ),
+                        PanelButton(
+                          icon: Icons.play_arrow_rounded,
+                          label: 'Продолжить',
+                          primary: true,
+                          onTap: game.togglePause,
+                        ),
                       ],
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 10,
-                    alignment: WrapAlignment.center,
-                    children: [
-                      PanelButton(
-                        icon: Icons.home_rounded,
-                        label: 'Меню',
-                        primary: false,
-                        onTap: () => Navigator.of(context).maybePop(),
-                      ),
-                      PanelButton(
-                        icon: Icons.refresh,
-                        label: 'Заново',
-                        primary: false,
-                        onTap: game.restart, // _resetGame снимает паузу сам
-                      ),
-                      PanelButton(
-                        icon: Icons.play_arrow_rounded,
-                        label: 'Продолжить',
-                        primary: true,
-                        onTap: game.togglePause,
-                      ),
-                    ],
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -420,17 +436,22 @@ class _ViewOption extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Icon(icon,
-                color: selected ? kAccent : const Color(0xFF7F9BB0), size: 20),
+            Icon(
+              icon,
+              color: selected ? kAccent : const Color(0xFF7F9BB0),
+              size: 20,
+            ),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(label,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: selected ? Colors.white : const Color(0xFFCADCE8),
-                    fontSize: 15,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  )),
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: selected ? Colors.white : const Color(0xFFCADCE8),
+                  fontSize: 15,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
             ),
             if (selected)
               const Icon(Icons.check_rounded, color: kAccent, size: 18),
@@ -459,7 +480,11 @@ class _GameOverPanel extends StatelessWidget {
           borderRadius: BorderRadius.circular(20),
           border: Border.all(color: const Color(0x55F0463C)),
           boxShadow: const [
-            BoxShadow(color: Color(0x66000000), blurRadius: 30, spreadRadius: 4),
+            BoxShadow(
+              color: Color(0x66000000),
+              blurRadius: 30,
+              spreadRadius: 4,
+            ),
           ],
         ),
         child: Column(
@@ -529,7 +554,11 @@ class _WinPanel extends StatelessWidget {
           borderRadius: BorderRadius.circular(20),
           border: Border.all(color: const Color(0x77B6FF6A)),
           boxShadow: const [
-            BoxShadow(color: Color(0x66000000), blurRadius: 30, spreadRadius: 4),
+            BoxShadow(
+              color: Color(0x66000000),
+              blurRadius: 30,
+              spreadRadius: 4,
+            ),
           ],
         ),
         child: Column(
@@ -584,4 +613,3 @@ class _WinPanel extends StatelessWidget {
     );
   }
 }
-
