@@ -49,6 +49,14 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
 
+  # Прогон кадра НА УСТРОЙСТВЕ. Обычный flutter test живёт без GPU-контекста,
+  # поэтому test/game_shot_test.dart снимает софт-кадр (debugFrameColor) — по
+  # нему НЕЛЬЗЯ судить об аппаратном ярусе, у него другой конвейер света.
+  # integration_test запускает настоящее приложение (Metal/Impeller на macOS),
+  # и только там кадр GPU-пути вообще существует.
+  integration_test:
+    sdk: flutter
+
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is
   # activated in the `analysis_options.yaml` file located at the root of your

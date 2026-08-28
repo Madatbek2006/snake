@@ -18,8 +18,22 @@ import 'package:snake/state/model_store.dart';
 /// Renderer3D по умолчанию. Нужен, чтобы судить о картинке по факту, а не по
 /// синтетическому бенчу.
 ///
+/// Это СОФТ-ЯРУС: кадр снимается с [Renderer3D.debugFrameColor], буфера
+/// растеризатора. Аппаратный путь в `flutter test` не поднимается вовсе (нет
+/// GPU-контекста), и судить по этому снимку о нём НЕЛЬЗЯ — у ярусов разные
+/// модели света. Для GPU есть integration_test/gpu_frame_shot_test.dart.
+///
 /// Запуск: GS_OUT=/tmp/game.png flutter test --tags bench test/game_shot_test.dart
-/// ENV: GS_VIEW=third|top|first, GS_STEPS=<кадров прогрева>, GS_RES=<высота>.
+/// ENV: GS_VIEW=third|top|first, GS_STEPS=<кадров прогрева>, GS_RES=<высота>,
+///      GS_SPEC=<множитель specular>, GS_SHIN=<резкость блика>,
+///      GS_SPEC_ALL=1 — навесить блик на ВСЕ материалы (проверка «жива ли
+///      формула вообще»), GS_DART=1 — чистый Dart-путь вместо нативного (C).
+///
+/// Всё это — ручки ПАРНОГО замера: два прогона отличаются РОВНО одним входом,
+/// и разница (или её отсутствие) — ответ, а не догадка по цвету пикселей.
+/// Ими выяснено, что «блик не доходит до кадра» — это не сбой передачи
+/// параметров в C (C и Dart совпадают байт-в-байт), а слишком узкое пятно для
+/// вершинного света (см. [Material.shininess]).
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -40,7 +54,11 @@ void main() {
         view: view,
         level: lvlIdx != null && lvlIdx >= 0 && lvlIdx < kLevels.length
             ? kLevels[lvlIdx]
-            : null);
+            : null,
+        // Сид: снимок обязан быть повторяемым. Раскладка еды в игре случайная,
+        // и без сида два прогона дают РАЗНЫЕ кадры — сравнение «до/после»
+        // тогда мерит переехавшее яблоко, а не правку.
+        randomSeed: 20250828);
     await game.onLoad();
     final steps = int.parse(Platform.environment['GS_STEPS'] ?? '40');
     for (var i = 0; i < steps; i++) {
@@ -69,11 +87,49 @@ void main() {
     // Небо 360°: тест рисует СВОИМ Renderer3D, а окружение движок кладёт в
     // свой — переносим кубмапу вручную, иначе кадр остаётся на градиенте.
     r.skybox = game.environment?.skybox;
-    r.renderFrame(w / h, game.camera3d, [
+    // Свет из РИГА — как это делает Engine3D перед каждым кадром. Без этого
+    // снимок шёл с белым ambient и белым солнцем вместо настроенных игрой, то
+    // есть показывал не ту постановку света, что видит игрок.
+    final lg = game.lighting;
+    r
+      ..lightCeiling = lg.ceiling
+      ..setAmbientColors(lg.ambientSky, lg.ambientGround)
+      ..setSunColor(lg.sunColor);
+    // Чистый Dart-путь вместо нативного — половина парного замера «C == Dart?».
+    r.debugForceDartRaster = Platform.environment['GS_DART'] == '1';
+
+    final objects = [
       ...game.scene.statics,
       ...game.scene.dynamics,
       ...game.transientObjects,
-    ], pointLights: game.sceneLights, sunDirection: g.sunDirection);
+    ];
+    // Множитель блика: вторая половина парного замера. Правим сам ВХОД
+    // формулы, а не ищем блик масками по цвету — маска однажды уже отсекла
+    // ровно то, что искали.
+    final specMul = double.tryParse(Platform.environment['GS_SPEC'] ?? '') ?? 1;
+    var specObjs = 0;
+    // GS_SPEC_ALL=1 — навесить блик на ВСЕ материалы, а не только на те, у
+    // кого он уже есть: проверка «жива ли формула вообще», без предположений
+    // о том, какие объекты попали в кадр.
+    final specAll = Platform.environment['GS_SPEC_ALL'] == '1';
+    for (final obj in objects) {
+      final m = obj.material;
+      if (m.specular > 0) specObjs++;
+      if (specAll) {
+        obj.material = m.copyWith(specular: specMul, shininess: 8);
+      } else if (m.specular > 0) {
+        obj.material = m.copyWith(
+          specular: m.specular * specMul,
+          // GS_SHIN — ширина блика. Отдельной ручкой, потому что «блика не
+          // видно» и «блик уже светит, но лобе уже вершинной сетки» — это
+          // разные диагнозы, и различает их именно она.
+          shininess: double.tryParse(Platform.environment['GS_SHIN'] ?? ''),
+        );
+      }
+    }
+
+    r.renderFrame(w / h, game.camera3d, objects,
+        pointLights: game.sceneLights, sunDirection: g.sunDirection);
 
     final color = r.debugFrameColor;
     final bytes = color.buffer.asUint8List(color.offsetInBytes, w * h * 4);
@@ -87,6 +143,8 @@ void main() {
     // ignore: avoid_print
     print('game shot -> $out (${w}x$h, ambient=${g.ambient}, '
         'sun=${g.sunWeight}, msaa=${g.msaa.name}, '
+        'растеризатор=${r.debugForceDartRaster ? 'Dart' : (r.usesNative ? 'C' : 'Dart')}, '
+        'spec×$specMul на $specObjs из ${objects.length} объектов, '
         'objs=${game.transientObjects.length}+${game.scene.statics.length})');
     expect(game.transientObjects, isNotEmpty);
   }, tags: ['bench']);
