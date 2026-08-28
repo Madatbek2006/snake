@@ -44,10 +44,18 @@ import 'package:snake/state/model_store.dart';
 ///   GS_BLOOM_THR=<порог>      PostParams.bloomThreshold (в линейном свете)
 ///   GS_SHADING=phong|gouraud|flat  где считать свет
 ///   GS_SHIN=<резкость>        Material.shininess — ширина пятна блика
+///   GS_FRAMES=<число>         прогнать n кадров и замерить темп (мс/кадр)
 ///   GS_SUN=x,y,z              направление солнца. Блик виден только там, где
 ///                             солнце и камера стоят зеркально к поверхности —
 ///                             без этой ручки не отличить «формула не умеет»
 ///                             от «постановка света не просит»
+///
+/// НА ТЕЛЕФОНЕ (`-d RZCW11N3PFJ`) проверяется главное, чего macOS показать не
+/// может: поднялась ли float-цель кадра на Vulkan. Откат на восьмибитный кадр
+/// написан, но молчаливый, поэтому строка «[gpu-shot/конвейер]» печатается ДО
+/// проверок — упавший expect иначе скроет ровно те факты, ради которых
+/// прогон и затевался. PNG ложится в приватный каталог приложения, забирать
+/// его оттуда `adb exec-out run-as`.
 ///
 /// Приложение на macOS в песочнице, поэтому PNG ложится в её temp — путь тест
 /// ПЕЧАТАЕТ, забирать файл оттуда.
@@ -171,6 +179,43 @@ void main() {
     );
     shoot();
 
+    // ── ЧТО ЗА КОНВЕЙЕР ПОЛУЧИЛСЯ — ПЕЧАТАЕМ ДО ПРОВЕРОК ───────────────────
+    // Порядок здесь принципиален, и особенно на устройстве. Если float-цель
+    // или MSAA не выделились, ниже упадёт expect — а упавший тест печатает
+    // только «ожидали true, получили false». Именно в этот момент и нужны
+    // ФАКТЫ: какой бэкенд, какой ярус точности, сколько сэмплов. Иначе про
+    // откат узнаёшь по тому, что картинка «какая-то не такая».
+    // ignore: avoid_print
+    print('[gpu-shot/конвейер] gpu=${r.usesGpu} '
+        '${r.usesGpu ? '' : '(${r.gpuUnavailableReason}) '}'
+        'кадр=${r.gpuHdrFrame ? 'линейный HDR' : '8 бит'} '
+        'msaa=${r.gpuSampleCount}x '
+        'свет=${r.gpuPerPixelLight ? 'попиксельный' : 'вершинный'} '
+        'бандл=${r.gpuShaderBundle}');
+
+    // ── Пропускная способность (GS_FRAMES=n) ──────────────────────────────
+    // Меряем ПАЧКОЙ, а не по одному кадру: renderFrame только ставит работу в
+    // очередь GPU и возвращается, поэтому время одного вызова — это стоимость
+    // отправки, а не рисования. На длинной пачке очередь насыщается, и
+    // wall-time / n выходит на реальную пропускную способность.
+    final frames = int.tryParse(
+        const String.fromEnvironment('GS_FRAMES', defaultValue: '0')) ?? 0;
+    if (frames > 0) {
+      final sw = Stopwatch()..start();
+      for (var i = 0; i < frames; i++) {
+        shoot();
+      }
+      // Читаем кадр обратно — это синхронизация с GPU, без неё замерили бы
+      // только глубину очереди.
+      await r.debugFrameImage?.toByteData(format: ui.ImageByteFormat.rawRgba);
+      sw.stop();
+      // ignore: avoid_print
+      print('[gpu-shot/темп] $frames кадров за ${sw.elapsedMilliseconds} мс = '
+          '${(sw.elapsedMilliseconds / frames).toStringAsFixed(2)} мс/кадр '
+          '(${(frames * 1000 / sw.elapsedMilliseconds).toStringAsFixed(0)} fps) '
+          '— свет=${r.gpuPerPixelLight ? 'попиксельный' : 'вершинный'}');
+    }
+
     // ── Кадр ОБЯЗАН быть аппаратным и настроенным КАК В ИГРЕ ───────────────
     expect(r.wantsGpu, isTrue, reason: 'игра не просила GPU-путь');
     expect(r.usesGpu, isTrue,
@@ -202,6 +247,14 @@ void main() {
     // Что мерим и зачем: срез в светах — это ровно та болезнь, ради которой
     // делается линейный HDR-кадр, а «белизна ярчайших» показывает, может ли
     // блик уйти В БЕЛЫЙ или упирается в альбедо тела.
+    // Яркость ВЕРХНЕЙ и НИЖНЕЙ трети — проба на ОРИЕНТАЦИЮ кадра. Гистограмма
+    // перевёрнутый кадр не ловит в принципе: у зеркального отражения она ровно
+    // та же. А движок такое уже ловил на Impeller-GLES, где начало буфера в
+    // левом нижнем углу и сцена приходит вверх ногами. В этой сцене верх —
+    // тёмное небо, низ — освещённый пол, поэтому отношение низ/верх заметно
+    // больше единицы, и переворот виден числом, а не «на глаз».
+    var topSum = 0.0, botSum = 0.0;
+    var topN = 0, botN = 0;
     var clipped = 0; // пикселей, где хоть один канал уже 255
     var white = 0; // пикселей, где ВСЕ каналы >= 250 (блик ушёл в белый)
     var lumSum = 0.0, lumMax = 0.0;
@@ -213,6 +266,14 @@ void main() {
       if (rr >= 250 && gg >= 250 && bb >= 250) white++;
       final lum = 0.2126 * rr + 0.7152 * gg + 0.0722 * bb;
       lumSum += lum;
+      final y = i ~/ w;
+      if (y < h ~/ 3) {
+        topSum += lum;
+        topN++;
+      } else if (y >= 2 * h ~/ 3) {
+        botSum += lum;
+        botN++;
+      }
       if (lum > lumMax) lumMax = lum;
       hist[(lum + 0.5).clamp(0, 255).toInt()]++;
     }
@@ -226,6 +287,7 @@ void main() {
       return 255;
     }
 
+    final topMean = topSum / topN, botMean = botSum / botN;
     final dir = Directory.systemTemp.path;
     final out = '$dir/snake_${tag}_${w}x$h.png';
     final png = await img.toByteData(format: ui.ImageByteFormat.png);
@@ -244,6 +306,9 @@ void main() {
         '  яркость: сред=${(lumSum / n).toStringAsFixed(1)} '
         'p50=${pct(0.50)} p90=${pct(0.90)} p99=${pct(0.99)} '
         'макс=${lumMax.toStringAsFixed(1)}\n'
+        '  верх=${topMean.toStringAsFixed(1)} низ=${botMean.toStringAsFixed(1)} '
+        'низ/верх=${(botMean / topMean).toStringAsFixed(2)}'
+        ' (перевёрнутый кадр дал бы < 1)\n'
         '  срезано=${(100 * clipped / n).toStringAsFixed(3)}%  '
         'белых=${(100 * white / n).toStringAsFixed(3)}%'
         '${kDebugMode ? '' : '  (release)'}');
