@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:integration_test/integration_test.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tiny3d/render/renderer3d.dart' show ShadingMode;
 import 'package:tiny3d/world/game_object.dart';
 
 import 'package:snake/game/snake_game.dart';
@@ -41,6 +42,12 @@ import 'package:snake/state/model_store.dart';
 ///                             ли спад в светах или картинка просто выцвела
 ///   GS_EXPOSURE=<множитель>   PostParams.exposure
 ///   GS_BLOOM_THR=<порог>      PostParams.bloomThreshold (в линейном свете)
+///   GS_SHADING=phong|gouraud|flat  где считать свет
+///   GS_SHIN=<резкость>        Material.shininess — ширина пятна блика
+///   GS_SUN=x,y,z              направление солнца. Блик виден только там, где
+///                             солнце и камера стоят зеркально к поверхности —
+///                             без этой ручки не отличить «формула не умеет»
+///                             от «постановка света не просит»
 ///
 /// Приложение на macOS в песочнице, поэтому PNG ложится в её temp — путь тест
 /// ПЕЧАТАЕТ, забирать файл оттуда.
@@ -56,6 +63,10 @@ void main() {
     const expEnv = String.fromEnvironment('GS_EXPOSURE');
     const bloomEnv = String.fromEnvironment('GS_BLOOM_THR');
     const bloomStrEnv = String.fromEnvironment('GS_BLOOM_STR');
+    const shadingEnv = String.fromEnvironment('GS_SHADING');
+    const shinEnv = String.fromEnvironment('GS_SHIN');
+    const specAllEnv = String.fromEnvironment('GS_SPEC_ALL');
+    const sunEnv = String.fromEnvironment('GS_SUN'); // "x,y,z" — куда светит
 
     final view = switch (viewName) {
       'top' => SnakeView.topDown,
@@ -87,6 +98,18 @@ void main() {
     // тем же самым, отличаясь ровно одним числом. Ручки поста — ниже, после
     // прогревочного кадра.
     lg.ceiling = double.tryParse(ceilEnv) ?? lg.ceiling;
+    if (sunEnv.isNotEmpty) {
+      final p = sunEnv.split(',').map(double.parse).toList();
+      lg.sunDirection.setValues(p[0], p[1], p[2]);
+    }
+    // Режим освещения — на ДВИЖКЕ: он шлёт его в рендерер каждый кадр, и
+    // выставить поле рендерера напрямую было бы бесполезно (затрётся).
+    game.shadingMode = switch (shadingEnv) {
+      'phong' => ShadingMode.phong,
+      'flat' => ShadingMode.flat,
+      'gouraud' => ShadingMode.gouraud,
+      _ => game.shadingMode,
+    };
     r
       ..ambient = lg.ambient
       ..sunWeight = lg.sun
@@ -101,17 +124,6 @@ void main() {
       ...game.transientObjects,
     ];
 
-    // Ручка для парного замера блика: НЕ маска по цвету, а сам вход формулы.
-    final mul = double.tryParse(specMul) ?? 1.0;
-    if (mul != 1.0) {
-      for (final obj in objects) {
-        final m = obj.material;
-        if (m.specular > 0) {
-          obj.material = m.copyWith(specular: m.specular * mul);
-        }
-      }
-    }
-
     // 16:9 — пропорции игрового окна; высоту кадра выбирает сам движок
     // (resolutionHeightGpu из GraphicsSettings), её не подменяем.
     //
@@ -120,11 +132,38 @@ void main() {
     // SnakeGame._syncPostToBackend: свечение на софт-пути стоит +27% кадра).
     // Снимок без прогрева мерил бы кадр с bloomStrength = 0 — то есть совсем
     // не ту пост-обработку, что видит игрок. Один раз на этом уже обожглись.
+    // shadingMode передаём ЯВНО: снимок зовёт renderFrame напрямую, минуя
+    // рендер-компонент движка, а у параметра есть значение по умолчанию —
+    // забыв его, попросили бы phong и молча сняли вершинный свет.
     void shoot() => r.renderFrame(16 / 9, game.camera3d, objects,
-        pointLights: game.sceneLights, sunDirection: lg.sunDirection);
+        pointLights: game.sceneLights,
+        sunDirection: lg.sunDirection,
+        shadingMode: game.shadingMode);
     shoot();
     game.update(0.016); // здесь пост и переключается на аппаратный набор
-    // Ручки применяем ПОСЛЕ синхронизации — иначе она их же и затрёт.
+    // Ручки применяем ПОСЛЕ последнего update — иначе он их затрёт, и затрёт
+    // МОЛЧА. Тело змейки перестраивается каждый кадр ([_buildBodyTube]) и
+    // заново назначает материалы своим объектам, поэтому правка specular,
+    // сделанная до update, до кадра не доживает. На этом уже обожглись:
+    // «блик не появился даже при specular ×100» означало не узкое пятно, а
+    // патч, которого в кадре не было.
+    final mul = double.tryParse(specMul) ?? 1.0;
+    final shin = double.tryParse(shinEnv);
+    // GS_SPEC_ALL=1 — навесить блик на ВСЕ материалы. Отделяет «шейдер не
+    // считает блик» от «материалы его не просят»: без этого разделения нулевая
+    // разница в кадре читается как поломка, хотя может значить обратное.
+    final specAll = specAllEnv == '1';
+    var specObjs = 0;
+    for (final obj in objects) {
+      final m = obj.material;
+      if (m.specular > 0) specObjs++;
+      if (specAll) {
+        obj.material = m.copyWith(specular: mul, shininess: shin ?? 16);
+      } else if (m.specular > 0 && (mul != 1.0 || shin != null)) {
+        obj.material =
+            m.copyWith(specular: m.specular * mul, shininess: shin);
+      }
+    }
     r.post = r.post.copyWith(
       exposure: double.tryParse(expEnv),
       bloomThreshold: double.tryParse(bloomEnv),
@@ -140,6 +179,12 @@ void main() {
     // без этой проверки снимок однажды окажется не из того конвейера.
     expect(r.gpuHdrFrame, isTrue,
         reason: 'кадр не линейный HDR — float-цель не выделилась');
+    // Так же молча вырождается и попиксельный свет: попросили phong, а
+    // получили вершинный — и замер «блик появился» померил бы не то.
+    if (shadingEnv == 'phong') {
+      expect(r.gpuPerPixelLight, isTrue,
+          reason: 'просили phong, но свет остался вершинным');
+    }
     expect(r.post.bloomStrength, double.tryParse(bloomStrEnv) ??
         game.graphics.post.bloomStrength,
         reason: 'снимок снят не с игровым набором поста — мерили бы не то, '
@@ -190,8 +235,9 @@ void main() {
     print('[gpu-shot] $out\n'
         '  ${w}x$h  msaa=${r.gpuSampleCount}x  '
         'кадр=${r.gpuHdrFrame ? 'линейный HDR' : '8 бит'}  '
+        'свет=${r.gpuPerPixelLight ? 'попиксельный' : 'вершинный'}  '
         'bundle=${r.gpuShaderBundle}\n'
-        '  spec×$mul  ambient=${lg.ambient} sun=${lg.sun} '
+        '  spec×$mul на $specObjs объектах, shininess=${shin ?? 'как есть'}  ambient=${lg.ambient} sun=${lg.sun} '
         'ceiling=${lg.ceiling}\n'
         '  exposure=${r.post.exposure} filmic=${r.post.filmic} '
         'bloom=${r.post.bloomStrength}@${r.post.bloomThreshold}\n'
