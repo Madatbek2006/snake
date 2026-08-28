@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -45,20 +46,28 @@ import 'package:snake/state/model_store.dart';
 ///   GS_SHADING=phong|gouraud|flat  где считать свет
 ///   GS_SHIN=<резкость>        Material.shininess — ширина пятна блика
 ///   GS_FRAMES=<число>         прогнать n кадров и замерить темп (мс/кадр)
+///   GS_DUMP=<ширина>          вывести кадр в stdout как base64 (см. ниже)
 ///   GS_SUN=x,y,z              направление солнца. Блик виден только там, где
 ///                             солнце и камера стоят зеркально к поверхности —
 ///                             без этой ручки не отличить «формула не умеет»
 ///                             от «постановка света не просит»
 ///
+/// КАК ЗАБРАТЬ КАРТИНКУ С ТЕЛЕФОНА. Никак — через файл: `flutter test` сносит
+/// пакет после прогона, и `adb run-as` его уже не находит, а писать в общее
+/// хранилище Android без разрешений нельзя. Поэтому кадр выводится В STDOUT
+/// как base64 (`GS_DUMP=<ширина>`), уменьшенный до указанной ширины, чтобы не
+/// топить лог: 711 px весят около 50 КБ вместо 350. Достаёт его
+/// `tools/pull_shot.sh`.
+///
 /// НА ТЕЛЕФОНЕ (`-d RZCW11N3PFJ`) проверяется главное, чего macOS показать не
 /// может: поднялась ли float-цель кадра на Vulkan. Откат на восьмибитный кадр
 /// написан, но молчаливый, поэтому строка «[gpu-shot/конвейер]» печатается ДО
 /// проверок — упавший expect иначе скроет ровно те факты, ради которых
-/// прогон и затевался. PNG ложится в приватный каталог приложения, забирать
-/// его оттуда `adb exec-out run-as`.
+/// прогон и затевался.
 ///
-/// Приложение на macOS в песочнице, поэтому PNG ложится в её temp — путь тест
-/// ПЕЧАТАЕТ, забирать файл оттуда.
+/// На macOS приложение в песочнице, поэтому PNG ложится в её temp — путь тест
+/// ПЕЧАТАЕТ, файл забирать оттуда. На телефоне файл забрать нельзя (см. выше),
+/// там работает только GS_DUMP.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -75,6 +84,8 @@ void main() {
     const shinEnv = String.fromEnvironment('GS_SHIN');
     const specAllEnv = String.fromEnvironment('GS_SPEC_ALL');
     const sunEnv = String.fromEnvironment('GS_SUN'); // "x,y,z" — куда светит
+    // Ширина кадра, выводимого в stdout base64. 0 — не выводить.
+    const dumpW = int.fromEnvironment('GS_DUMP');
 
     final view = switch (viewName) {
       'top' => SnakeView.topDown,
@@ -288,6 +299,33 @@ void main() {
     }
 
     final topMean = topSum / topN, botMean = botSum / botN;
+    // Кадр в stdout — единственный способ забрать картинку с устройства,
+    // где приложение сносят сразу после прогона. Уменьшаем: полный кадр
+    // весит 350 КБ, а в base64 это почти полмегабайта лога.
+    if (dumpW > 0) {
+      final codec = await ui.instantiateImageCodec(
+          (await img.toByteData(format: ui.ImageByteFormat.png))!
+              .buffer
+              .asUint8List(),
+          targetWidth: dumpW);
+      final small = (await codec.getNextFrame()).image;
+      final bytes =
+          (await small.toByteData(format: ui.ImageByteFormat.png))!
+              .buffer
+              .asUint8List();
+      // ignore: avoid_print
+      print('[gpu-shot/png:begin ${small.width}x${small.height}]');
+      // Режем на строки: очень длинные строки теряются в буферах adb logcat.
+      const chunk = 480;
+      final b64 = base64Encode(bytes);
+      for (var i = 0; i < b64.length; i += chunk) {
+        // ignore: avoid_print
+        print(b64.substring(i, math.min(i + chunk, b64.length)));
+      }
+      // ignore: avoid_print
+      print('[gpu-shot/png:end]');
+    }
+
     final dir = Directory.systemTemp.path;
     final out = '$dir/snake_${tag}_${w}x$h.png';
     final png = await img.toByteData(format: ui.ImageByteFormat.png);

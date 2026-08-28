@@ -1,0 +1,80 @@
+# ============================================================================
+# CI игры snake
+# ============================================================================
+#
+# ВНИМАНИЕ: на момент написания у репозитория snake НЕТ remote, поэтому этот
+# workflow ни разу не запускался. Команды в нём — ровно те, что проверены
+# локально (см. tools/check.sh, он их и гоняет), но поведение раннеров
+# GitHub — нет. Первый же запуск покажет правду; ниже отмечено, где именно
+# ожидать сюрприз.
+#
+# Игра подключает движок как `path: ../tiny3d`, поэтому оба репозитория
+# выкладываются рядом, а не один в другой.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+env:
+  # Формат шейдер-бандла привязан к SDK, которым его собрал impellerc: чужой
+  # формат приложение отвергает целиком и молча уезжает на софт-растеризатор.
+  # Бандл движка собран 3.38.x — здесь обязан быть он же.
+  FLUTTER_VERSION: 3.38.10
+
+jobs:
+  # ── Быстрая проверка: анализ и юнит-тесты. Идёт всегда. ───────────────────
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: snake
+      - uses: actions/checkout@v4
+        with:
+          repository: Madatbek2006/tiny3D
+          path: tiny3d
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - run: flutter pub get
+        working-directory: snake
+      - name: analyze
+        run: flutter analyze
+        working-directory: snake
+      - name: test
+        run: flutter test
+        working-directory: snake
+
+  # ── Кадр аппаратного яруса. Отдельной работой, потому что нужен GPU. ──────
+  #
+  # ЗДЕСЬ И ЖДИ СЮРПРИЗА. Тест поднимает настоящее приложение и ПАДАЕТ, если
+  # кадр рисует не GPU, не в линейном HDR или не тем набором пост-обработки.
+  # Работает ли Impeller + flutter_gpu на арендованном macOS-раннере — не
+  # проверено: раннера под рукой не было.
+  #
+  # Если работа упадёт с «GPU-путь не поднялся», смотри причину в её же
+  # выводе (тест печатает конвейер ДО проверок). Два исхода:
+  #   • раннер не тянет flutter_gpu → перевести работу на self-hosted машину
+  #     с настоящим GPU, а не ослаблять проверку;
+  #   • сломался код → это ровно то, ради чего работа заведена.
+  frame:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: snake
+      - uses: actions/checkout@v4
+        with:
+          repository: Madatbek2006/tiny3D
+          path: tiny3d
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - run: flutter pub get
+        working-directory: snake
+      - name: снимок кадра на macOS (Metal + Impeller)
+        run: flutter test integration_test/gpu_frame_shot_test.dart -d macos
+        working-directory: snake
