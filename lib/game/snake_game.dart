@@ -1283,6 +1283,18 @@ class SnakeGame extends Engine3D {
   void _addTube(GameObject3D obj, Material mat, List<MeshTriangle> tris,
       List<GameObject3D> out) {
     if (tris.isEmpty) return;
+    // Геометрию МЕНЯЕМ НА МЕСТЕ, а не создаём новый Mesh. Ключ кэша вершинных
+    // буферов GPU — сам объект меша, поэтому новый меш каждый кадр означает
+    // новую запись каждый кадр: замерено, за 300 кадров кэш рос с 25 записей и
+    // 354 КБ до 623 записей и 15 МБ видеопамяти. С заменой на месте ревизия
+    // подсказывает рендереру перезалить тот же слот (см. [Mesh.revision]).
+    final mesh = obj.mesh;
+    if (mesh.smoothAngle == _kBodySmoothAngle) {
+      mesh.setTriangles(tris);
+    } else {
+      // Первый кадр: у объекта ещё меш-заглушка без сглаживания.
+      obj.mesh = Mesh(tris, smoothAngle: _kBodySmoothAngle);
+    }
     obj
       ..material = mat
       // Нормали СГЛАЖЕНЫ: труба перестаёт быть гранёной по окружности, но
@@ -1293,7 +1305,6 @@ class SnakeGame extends Engine3D {
       //
       // Цена — сотни микросекунд на подмеш КАЖДЫЙ кадр: тело динамическое и
       // пересобирается целиком. Замер лежит в документации smoothAngle.
-      ..mesh = Mesh(tris, smoothAngle: _kBodySmoothAngle)
       ..updateWorldBounds();
     out.add(obj);
   }

@@ -46,6 +46,8 @@ import 'package:snake/state/model_store.dart';
 ///   GS_SHADING=phong|gouraud|flat  где считать свет
 ///   GS_SHIN=<резкость>        Material.shininess — ширина пятна блика
 ///   GS_FRAMES=<число>         прогнать n кадров и замерить темп (мс/кадр)
+///   GS_STEPS=<число>          кадров прогрева: длиннее змейка — больше сцена
+///   GS_CHURN=<число>          гонять update+кадр и следить за ростом кэша
 ///   GS_DUMP=<ширина>          вывести кадр в stdout как base64 (см. ниже)
 ///   GS_SUN=x,y,z              направление солнца. Блик виден только там, где
 ///                             солнце и камера стоят зеркально к поверхности —
@@ -106,7 +108,10 @@ void main() {
         // сравнение кадров мерит расклад еды, а не правку рендера.
         randomSeed: 20250828);
     await game.onLoad();
-    for (var i = 0; i < 40; i++) {
+    // Кадров прогрева: змейка растёт, съедая яблоки, а с ней растёт и число
+    // объектов в кадре — на длинном теле видно то, чего не видно на коротком.
+    const steps = int.fromEnvironment('GS_STEPS', defaultValue: 40);
+    for (var i = 0; i < steps; i++) {
       game.update(0.016);
     }
 
@@ -202,7 +207,35 @@ void main() {
         'кадр=${r.gpuHdrFrame ? 'линейный HDR' : '8 бит'} '
         'msaa=${r.gpuSampleCount}x '
         'свет=${r.gpuPerPixelLight ? 'попиксельный' : 'вершинный'} '
-        'бандл=${r.gpuShaderBundle}');
+        'бандл=${r.gpuShaderBundle}\n'
+        '[gpu-shot/состав] объектов=${objects.length} '
+        'из них пятна-тени=${objects.where((o) => o.mesh.triangleCount <= 2).length} '
+        '(${objects.where((o) => o.mesh.triangleCount <= 2).fold<int>(0, (a, o) => a + o.mesh.triangleCount)} тр.)\n'
+        '[gpu-shot/кадр] дро-коллов=${r.stats.drawCalls} '
+        'треугольников=${r.stats.triangles} '
+        'кэш мешей=${r.stats.meshCacheEntries} записей / '
+        '${(r.stats.meshCacheBytes / 1024).round()} КБ');
+
+    // ── Рост кэша мешей (GS_CHURN=n) ───────────────────────────────────────
+    // У Mesh НЕТ ревизии: ключ кэша вершинных буферов — сам объект меша.
+    // Значит геометрия, пересобираемая каждый кадр, оставляет за собой новую
+    // запись на кадр, и они копятся до вытеснения по возрасту (300 кадров).
+    // Прежде чем сливать динамику в общий меш, надо знать, есть ли это здесь:
+    // гоняем полный цикл update + кадр и смотрим, растёт ли занятость.
+    // ОБЯЗАТЕЛЬНО const: int.fromEnvironment читает --dart-define только в
+    // константном контексте, а в обычном молча отдаёт значение по умолчанию.
+    const churn = int.fromEnvironment('GS_CHURN');
+    if (churn > 0) {
+      final e0 = r.stats.meshCacheEntries, b0 = r.stats.meshCacheBytes;
+      for (var i = 0; i < churn; i++) {
+        game.update(0.016);
+        shoot();
+      }
+      // ignore: avoid_print
+      print('[gpu-shot/кэш] за $churn кадров: записей $e0 → '
+          '${r.stats.meshCacheEntries}, '
+          '${(b0 / 1024).round()} → ${(r.stats.meshCacheBytes / 1024).round()} КБ');
+    }
 
     // ── Пропускная способность (GS_FRAMES=n) ──────────────────────────────
     // Меряем ПАЧКОЙ, а не по одному кадру: renderFrame только ставит работу в
