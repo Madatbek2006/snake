@@ -45,8 +45,13 @@ Future<void> loadSnakeModel() async {
   if (gSnakeModel != null) return;
   try {
     try {
+      // Поверх сгенерированного экспортом манифеста ложится АВТОРСКАЯ
+      // настройка вида — отдельным файлом той же схемы. Разделение по
+      // происхождению: export_scene.py переписывает свой файл целиком, и всё
+      // дописанное туда руками пропало бы при следующем экспорте.
       gSnakeManifest = await BlenderSceneManifest.loadAsset(
-          'assets/models/snake_materials.json');
+          'assets/models/snake_materials.json',
+          overlays: const ['assets/models/snake_tuning.json']);
     } catch (_) {
       // Нет манифеста — материалы возьмём из GLB-текстур без unlit-флагов.
     }
