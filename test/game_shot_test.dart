@@ -3,10 +3,13 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tiny3d/render/renderer3d.dart';
+
+import 'frame_checks.dart';
 
 import 'package:snake/game/snake_game.dart';
 import 'package:snake/models/level.dart';
@@ -128,6 +131,14 @@ void main() {
       }
     }
 
+    // Кадр БЕЗ единого объекта — тем же растеризатором, той же камерой, тем же
+    // светом. Дальше он вычитается из настоящего, и остаток — ровно то, что
+    // нарисовала сцена. Без этой пары снимок утверждает лишь «объекты в списке
+    // есть», а на PNG может быть пусто.
+    r.renderFrame(w / h, game.camera3d, const [],
+        pointLights: game.sceneLights, sunDirection: g.sunDirection);
+    final background = Uint32List.fromList(r.debugFrameColor);
+
     r.renderFrame(w / h, game.camera3d, objects,
         pointLights: game.sceneLights, sunDirection: g.sunDirection);
 
@@ -147,5 +158,8 @@ void main() {
         'spec×$specMul на $specObjs из ${objects.length} объектов, '
         'objs=${game.transientObjects.length}+${game.scene.statics.length})');
     expect(game.transientObjects, isNotEmpty);
+    // Арена занимает почти весь кадр, но порог намеренно низкий: задача не
+    // описать картинку, а поймать пустоту.
+    expectModelVisible(color, background, reason: 'игровой кадр');
   }, tags: ['bench']);
 }
