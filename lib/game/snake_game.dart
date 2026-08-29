@@ -2,7 +2,8 @@ import 'dart:math' as math;
 import 'dart:typed_data' show Uint32List;
 import 'dart:ui' show Color, FilterQuality;
 
-import 'package:flutter/foundation.dart' show ValueNotifier;
+import 'package:flutter/foundation.dart'
+    show ValueNotifier, visibleForTesting;
 import 'package:flutter/painting.dart' show HSVColor;
 import 'package:flutter/services.dart'
     show LogicalKeyboardKey, KeyEvent, KeyDownEvent;
@@ -435,6 +436,62 @@ class SnakeGame extends Engine3D {
 
   /// Клетка яблока.
   Cell _apple = const Cell(0, 0);
+
+  // ── Крючки для тестов ПРАВИЛ ────────────────────────────────────────────────
+  //
+  // Правила игры — смерть о стену, о препятствие и о себя, рост, разгон,
+  // победа — жили без единого теста: снимки кадра показывают, как игра
+  // ВЫГЛЯДИТ, но не как она СУДИТ. А судит она по состоянию, которое всё
+  // приватное, и снаружи его не разложить.
+  //
+  // Эти члены НИЧЕГО НЕ МЕНЯЮТ В ИГРЕ: только показывают состояние и дают
+  // выполнить ровно один шаг, минуя накопление времени. Без них проверка
+  // правил свелась бы к «погоняем и посмотрим», где нужную ситуацию не
+  // построить.
+
+  /// Тело змейки: index 0 — голова.
+  @visibleForTesting
+  List<Cell> get bodyForTest => List.unmodifiable(_body);
+
+  /// Клетка яблока.
+  @visibleForTesting
+  Cell get appleForTest => _apple;
+
+  /// Текущее направление шага.
+  @visibleForTesting
+  Cell get dirForTest => _dir;
+
+  /// Размер поля (ширина, высота) в клетках.
+  @visibleForTesting
+  (int, int) get gridForTest => (_gw, _gh);
+
+  /// Проходима ли клетка: внутри поля, в его форме и без препятствия.
+  @visibleForTesting
+  bool passableForTest(int x, int z) =>
+      x >= 0 &&
+      x < _gw &&
+      z >= 0 &&
+      z < _gh &&
+      _playable.contains(_key(x, z)) &&
+      !_obstacles.contains(_key(x, z));
+
+  /// Разложить змейку и яблоко для проверки конкретного правила.
+  @visibleForTesting
+  void setupForTest({required List<Cell> body, Cell? apple, Cell? dir}) {
+    _body
+      ..clear()
+      ..addAll(body);
+    _prevBody = List.of(body);
+    if (apple != null) _apple = apple;
+    if (dir != null) {
+      _dir = dir;
+      _nextDir = dir;
+    }
+  }
+
+  /// Выполнить РОВНО ОДИН шаг игры (минуя накопление времени кадрами).
+  @visibleForTesting
+  void stepForTest() => _step();
 
   /// Активные «волны глотка»: позиция вдоль тела (0 = голова … 1 = хвост).
   /// Появляются при съедании яблока и бегут к хвосту, раздувая тело.
