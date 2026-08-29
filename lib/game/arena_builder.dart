@@ -37,6 +37,23 @@ class ArenaGeometry {
 
   bool isPlayable(int x, int z) =>
       x >= 0 && x < gw && z >= 0 && z < gh && playable.contains(key(x, z));
+
+  /// Перевод «клетка → мир». ОДНА ФОРМУЛА НА ВСЮ ИГРУ, и это не косметика.
+  ///
+  /// Раньше `(n − 1) / 2` было выписано ПЯТЬ раз: один в `SnakeGame`, который
+  /// СУДИТ (где убивает камень), и четыре в [ArenaBuilder], который РИСУЕТ (где
+  /// камень виден). Копии совпадали, но разъехаться им ничего не мешало, а
+  /// расхождение даёт худший вид ошибки: камень стоит не там, где убивает.
+  /// Именно так в движке разъехался выбор LOD — двумя копиями одной формулы.
+  ///
+  /// Этот класс и заведён как общий контекст логики и сцены (см. шапку), так
+  /// что формуле место здесь.
+  ///
+  /// Индекс ДРОБНЫЙ: строителю нужен центр прямоугольника из нескольких клеток.
+  double get offX => (gw - 1) / 2.0;
+  double get offZ => (gh - 1) / 2.0;
+  double worldX(double cellX) => (cellX - offX) * cell;
+  double worldZ(double cellZ) => (cellZ - offZ) * cell;
 }
 
 /// Строит статический мир уровня: пол по форме поля, стены по контуру, декор
@@ -59,7 +76,6 @@ class ArenaBuilder {
     final floorB = lvl?.floorB ?? const Color(0xFF1C4A4E);
     final wallColor = lvl?.wall ?? const Color(0xFF2E6C74);
     final accent = lvl?.accent ?? const Color(0xFF37E0C8);
-    final offX = (geo.gw - 1) / 2.0, offZ = (geo.gh - 1) / 2.0;
 
     // Пол: по «комнатам» формы поля (или один прямоугольник целиком). Шахматка
     // каждой комнаты продолжает ГЛОБАЛЬНУЮ чётность клеток — швов не видно.
@@ -70,8 +86,8 @@ class ArenaBuilder {
       final tex =
           checkerTexture(floorA, floorB, 256, r.$3, r.$4, (r.$1 + r.$2) & 1)
             ..generateMips();
-      final cx = (r.$1 + r.$3 / 2.0 - 0.5 - offX) * geo.cell;
-      final cz = (r.$2 + r.$4 / 2.0 - 0.5 - offZ) * geo.cell;
+      final cx = geo.worldX(r.$1 + r.$3 / 2.0 - 0.5);
+      final cz = geo.worldZ(r.$2 + r.$4 / 2.0 - 0.5);
       b.add(Object3D.box(r.$3 * geo.cell, 0.5, r.$4 * geo.cell, uTile: 1, vTile: 1)
           .at(cx, -0.25, cz)
           .texture(tex));
@@ -377,7 +393,6 @@ class ArenaBuilder {
   void _buildOutlineWalls(SceneBuilder b, Color wallColor) {
     bool playable(int x, int z) =>
         x >= 0 && x < geo.gw && z >= 0 && z < geo.gh && geo.playable.contains(geo.key(x, z));
-    final offX = (geo.gw - 1) / 2.0, offZ = (geo.gh - 1) / 2.0;
 
     // Горизонтальные стены (рёбра вдоль X, сосед по Z не игровой).
     for (var z = 0; z < geo.gh; z++) {
@@ -392,8 +407,8 @@ class ArenaBuilder {
               x2++;
             }
             final len = (x2 - x + 1) * geo.cell + 0.6;
-            final cx = ((x + x2) / 2 - offX) * geo.cell;
-            final cz = (z - offZ) * geo.cell + side * (geo.cell / 2 + 0.3);
+            final cx = geo.worldX((x + x2) / 2);
+            final cz = geo.worldZ(z.toDouble()) + side * (geo.cell / 2 + 0.3);
             b.add(Object3D.box(len, 1.2, 0.6)
                 .at(cx, 0.6, cz)
                 .color(wallColor));
@@ -417,8 +432,8 @@ class ArenaBuilder {
               z2++;
             }
             final len = (z2 - z + 1) * geo.cell + 0.6;
-            final cz = ((z + z2) / 2 - offZ) * geo.cell;
-            final cx = (x - offX) * geo.cell + side * (geo.cell / 2 + 0.3);
+            final cz = geo.worldZ((z + z2) / 2);
+            final cx = geo.worldX(x.toDouble()) + side * (geo.cell / 2 + 0.3);
             b.add(Object3D.box(0.6, 1.16, len)
                 .at(cx, 0.58, cz)
                 .color(wallColor));
@@ -443,11 +458,10 @@ class ArenaBuilder {
           (c.g * 255.0 * f).round().clamp(0, 255),
           (c.b * 255.0 * f).round().clamp(0, 255),
         );
-    final offX = (geo.gw - 1) / 2.0, offZ = (geo.gh - 1) / 2.0;
     for (final o in lvl.obstacles) {
       // Центр СЛЕДА (w×d клеток от якоря) в мировых координатах.
-      final cx = (o.x + (o.w - 1) / 2.0 - offX) * geo.cell;
-      final cz = (o.z + (o.d - 1) / 2.0 - offZ) * geo.cell;
+      final cx = geo.worldX(o.x + (o.w - 1) / 2.0);
+      final cz = geo.worldZ(o.z + (o.d - 1) / 2.0);
       final fw = o.w * geo.cell, fd = o.d * geo.cell; // мировой след
       switch (o.kind) {
         case ObstacleKind.tree:
@@ -465,7 +479,6 @@ class ArenaBuilder {
   /// (низ перекладины ~1.5, верх змейки ~0.75). Смертельны только опоры.
   void _addArch(SceneBuilder b, math.Random rnd,
       Color Function(Color, double) shade, SnakeLevel lvl, LevelObstacle o) {
-    final offX = (geo.gw - 1) / 2.0, offZ = (geo.gh - 1) / 2.0;
     final horizontal = o.w > 1;
     final tone = shade(lvl.rock, 0.9 + rnd.nextDouble() * 0.25);
     final capTone = shade(lvl.rock, 1.15);
@@ -473,9 +486,9 @@ class ArenaBuilder {
     const pillarS = 0.8; // толщина опоры
 
     // Мировые центры двух опор (крайние клетки пролёта).
-    final ax = (o.x - offX) * geo.cell, az = (o.z - offZ) * geo.cell;
-    final bx = (o.x + o.w - 1 - offX) * geo.cell,
-        bz = (o.z + o.d - 1 - offZ) * geo.cell;
+    final ax = geo.worldX(o.x.toDouble()), az = geo.worldZ(o.z.toDouble());
+    final bx = geo.worldX((o.x + o.w - 1).toDouble()),
+        bz = geo.worldZ((o.z + o.d - 1).toDouble());
     for (final p in [(ax, az), (bx, bz)]) {
       b.add(Object3D.box(pillarS, pillarH, pillarS)
           .at(p.$1, pillarH / 2, p.$2)

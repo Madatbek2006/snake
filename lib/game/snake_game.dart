@@ -1832,10 +1832,10 @@ class SnakeGame extends Engine3D {
 
   // ── Утилиты ──────────────────────────────────────────────────────────────────
 
-  Vector3 _cellToWorld(Cell c, double y) {
-    final offX = (_gw - 1) / 2.0, offZ = (_gh - 1) / 2.0;
-    return Vector3((c.x - offX) * _cell, y, (c.z - offZ) * _cell);
-  }
+  /// Клетка → мир. Формула ОДНА на игру и сцену: живёт в [ArenaGeometry],
+  /// потому что расхождение копий поставило бы камень не там, где он убивает.
+  Vector3 _cellToWorld(Cell c, double y) => Vector3(
+      _geo.worldX(c.x.toDouble()), y, _geo.worldZ(c.z.toDouble()));
 
   // ── Построение модели тела ───────────────────────────────────────────────────
 
