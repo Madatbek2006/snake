@@ -2,6 +2,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:snake/game/arena_builder.dart';
 import 'package:snake/game/snake_game.dart';
+import 'package:tiny3d/build/scene_builder.dart';
+import 'package:tiny3d/math/aabb3d.dart';
+
 import 'package:snake/models/level.dart';
 import 'package:snake/models/snake_view.dart';
 
@@ -148,6 +151,123 @@ void main() {
     for (final lvl in kLevels) {
       final g = SnakeGame(view: SnakeView.thirdPerson, level: lvl).geoForTest;
       checkShape(g, lvl.name);
+    }
+  });
+
+  group('ПОСТРОЕННЫЙ МИР, а не только индексы клеток', () {
+    // Проверки выше смотрят на склейку рёбер — на индексы. Но игрок видит
+    // не индексы, а коробки: пол, стены и декор препятствий. Мутационный
+    // прогон показал, что между тем и другим есть зазор, и в нём умещаются
+    // четыре поломки: стена с противоположной стороны клетки, стена короче
+    // своего контура на клетку, пол со сдвигом на полклетки и декор камня,
+    // уехавший от смертельной клетки.
+    //
+    // Здесь строится НАСТОЯЩИЙ мир (`ArenaBuilder.build`), и его коробки
+    // сверяются с игровой формой поля.
+
+    /// Коробки, которые лежат в диапазоне высот [lo, hi] — так отделяются
+    /// стены (около 0…1.2) от пола (−0.5…0) и от всего остального.
+    List<AABB3D> boxesAtHeight(World w, double lo, double hi) => [
+          for (final o in w.statics)
+            if (o.worldBounds.min.y >= lo - 1e-6 &&
+                o.worldBounds.max.y <= hi + 1e-6)
+              o.worldBounds,
+        ];
+
+    bool insideXZ(AABB3D b, double x, double z) =>
+        x >= b.min.x - 1e-6 &&
+        x <= b.max.x + 1e-6 &&
+        z >= b.min.z - 1e-6 &&
+        z <= b.max.z + 1e-6;
+
+    void checkWorld(SnakeLevel? lvl, String what) {
+      final game = SnakeGame(view: SnakeView.thirdPerson, level: lvl);
+      final geo = game.geoForTest;
+      final world = ArenaBuilder(geo, lvl).build();
+
+      // ── ПОЛ ─────────────────────────────────────────────────────────────
+      // Пол лежит ниже нуля: плита толщиной 0.5 с центром на −0.25.
+      final floor = boxesAtHeight(world, -0.6, 0.01);
+      expect(floor, isNotEmpty, reason: '$what: пола нет вовсе');
+      for (var x = 0; x < geo.gw; x++) {
+        for (var z = 0; z < geo.gh; z++) {
+          if (!geo.isPlayable(x, z)) continue;
+          // Щупаем УГЛЫ клетки, а не её центр. Сдвиг плиты ровно на полклетки
+          // ставит крайние центры точно на кромку — по центрам такая поломка
+          // проходит (проверено). Углы же уходят за край сразу.
+          for (final (ox, oz) in const [
+            (0.0, 0.0),
+            (-0.45, -0.45),
+            (0.45, -0.45),
+            (-0.45, 0.45),
+            (0.45, 0.45),
+          ]) {
+            final wx = geo.worldX(x + ox), wz = geo.worldZ(z + oz);
+            expect(floor.any((b) => insideXZ(b, wx, wz)), isTrue,
+                reason: '$what: под игровой клеткой ($x,$z) в углу ($ox,$oz) '
+                    'нет пола — плита уехала, и змейка ползёт над обрывом');
+          }
+        }
+      }
+
+      // ── СТЕНЫ ───────────────────────────────────────────────────────────
+      final walls = boxesAtHeight(world, -0.01, 1.3)
+          .where((b) => b.max.y > 0.9) // отсечь низкий декор
+          .toList();
+      expect(walls, isNotEmpty, reason: '$what: стен нет вовсе');
+
+      for (var x = 0; x < geo.gw; x++) {
+        for (var z = 0; z < geo.gh; z++) {
+          if (!geo.isPlayable(x, z)) continue;
+          for (final (dx, dz) in const [(1, 0), (-1, 0), (0, 1), (0, -1)]) {
+            if (geo.isPlayable(x + dx, z + dz)) continue;
+            // Три точки на ребре, чуть СНАРУЖИ игровой клетки: середина и оба
+            // конца. Концы важны не меньше середины — стена, укороченная на
+            // клетку, теряет по половине клетки с каждого края отрезка, и
+            // проверка только по серединам её пропускает (проверено поломкой).
+            for (final t in const [-0.45, 0.0, 0.45]) {
+              final ex = geo.worldX(x + dx * 0.6 + (dx == 0 ? t : 0));
+              final ez = geo.worldZ(z + dz * 0.6 + (dz == 0 ? t : 0));
+              expect(walls.any((b) => insideXZ(b, ex, ez)), isTrue,
+                  reason: '$what: у клетки ($x,$z) со стороны ($dx,$dz) в '
+                      'точке t=$t НЕТ стены — обещание «сюда нельзя» '
+                      'нарисовано не полностью');
+            }
+          }
+          // И обратное: над самой игровой клеткой стены быть не должно.
+          final cx = geo.worldX(x.toDouble()), cz = geo.worldZ(z.toDouble());
+          expect(walls.any((b) => insideXZ(b, cx, cz)), isFalse,
+              reason: '$what: стена накрыла игровую клетку ($x,$z) — '
+                  'нарисовано «нельзя» там, где можно');
+        }
+      }
+
+      // ── ДЕКОР ПРЕПЯТСТВИЙ ───────────────────────────────────────────────
+      // Ровно тот страх, о котором предупреждает шапка ArenaGeometry:
+      // «камень стоит не там, где убивает».
+      for (final o in lvl?.obstacles ?? const <LevelObstacle>[]) {
+        final x0 = geo.worldX(o.x - 0.5), x1 = geo.worldX(o.x + o.w - 0.5);
+        final z0 = geo.worldZ(o.z - 0.5), z1 = geo.worldZ(o.z + o.d - 0.5);
+        final hit = world.statics.any((s) {
+          final b = s.worldBounds;
+          if (b.max.y < 0.2) return false; // пол
+          final cx = (b.min.x + b.max.x) / 2, cz = (b.min.z + b.max.z) / 2;
+          return cx >= x0 - 1e-6 &&
+              cx <= x1 + 1e-6 &&
+              cz >= z0 - 1e-6 &&
+              cz <= z1 + 1e-6;
+        });
+        expect(hit, isTrue,
+            reason: '$what: у препятствия (${o.x},${o.z}) ${o.w}×${o.d} нет '
+                'ни одного объекта в его следе — камень стоит не там, где '
+                'убивает');
+      }
+    }
+
+    test('классика', () => checkWorld(null, 'классика'));
+
+    for (final lvl in kLevels) {
+      test(lvl.name, () => checkWorld(lvl, lvl.name));
     }
   });
 }
