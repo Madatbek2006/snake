@@ -391,27 +391,54 @@ class ArenaBuilder {
   /// Высоты горизонтальных/вертикальных стен чуть различаются — на пересечениях
   /// в углах нет z-fighting совпадающих верхних граней.
   void _buildOutlineWalls(SceneBuilder b, Color wallColor) {
-    bool playable(int x, int z) =>
-        x >= 0 && x < geo.gw && z >= 0 && z < geo.gh && geo.playable.contains(geo.key(x, z));
+    for (final r in outlineRuns(geo)) {
+      final len = (r.to - r.from + 1) * geo.cell + 0.6;
+      if (r.alongX) {
+        final cx = geo.worldX((r.from + r.to) / 2);
+        final cz = geo.worldZ(r.line.toDouble()) + r.side * (geo.cell / 2 + 0.3);
+        b.add(Object3D.box(len, 1.2, 0.6).at(cx, 0.6, cz).color(wallColor));
+      } else {
+        final cz = geo.worldZ((r.from + r.to) / 2);
+        final cx = geo.worldX(r.line.toDouble()) + r.side * (geo.cell / 2 + 0.3);
+        b.add(Object3D.box(0.6, 1.16, len).at(cx, 0.58, cz).color(wallColor));
+      }
+    }
+  }
+
+  /// Отрезки стен по контуру формы поля: где у игровой клетки сосед НЕ игровой,
+  /// там ребро, а смежные рёбра одной линии склеены в один длинный отрезок.
+  ///
+  /// Вынесено из [_buildOutlineWalls] отдельно и БЕЗ сцены намеренно. Стена —
+  /// это обещание игроку: «сюда нельзя». Судит же о смерти не она, а
+  /// [ArenaGeometry.isPlayable] в игровой логике. Разъедутся — игрок умрёт на
+  /// пустом месте или пройдёт сквозь нарисованную стену, и заметить это по
+  /// снимку кадра почти нельзя.
+  ///
+  /// Пока склейка сидела внутри построения боксов, проверить её было нечем:
+  /// на выходе получались Object3D, и «то ли ребро» пришлось бы вылавливать по
+  /// размерам коробок. Здесь же выход — чистые индексы клеток, и их можно
+  /// сверить с перебором всех рёбер в лоб.
+  ///
+  /// [alongX] — отрезок идёт вдоль X в ряду z=[line]; иначе вдоль Z в столбце
+  /// x=[line]. [side] (−1/+1) — с какой стороны от клеток лежит неигровой
+  /// сосед. [from]..[to] — включительно.
+  static List<
+      ({bool alongX, int line, int from, int to, int side})> outlineRuns(
+      ArenaGeometry geo) {
+    final runs = <({bool alongX, int line, int from, int to, int side})>[];
+    bool p(int x, int z) => geo.isPlayable(x, z);
 
     // Горизонтальные стены (рёбра вдоль X, сосед по Z не игровой).
     for (var z = 0; z < geo.gh; z++) {
       for (final side in const [-1, 1]) {
         var x = 0;
         while (x < geo.gw) {
-          if (playable(x, z) && !playable(x, z + side)) {
+          if (p(x, z) && !p(x, z + side)) {
             var x2 = x;
-            while (x2 + 1 < geo.gw &&
-                playable(x2 + 1, z) &&
-                !playable(x2 + 1, z + side)) {
+            while (x2 + 1 < geo.gw && p(x2 + 1, z) && !p(x2 + 1, z + side)) {
               x2++;
             }
-            final len = (x2 - x + 1) * geo.cell + 0.6;
-            final cx = geo.worldX((x + x2) / 2);
-            final cz = geo.worldZ(z.toDouble()) + side * (geo.cell / 2 + 0.3);
-            b.add(Object3D.box(len, 1.2, 0.6)
-                .at(cx, 0.6, cz)
-                .color(wallColor));
+            runs.add((alongX: true, line: z, from: x, to: x2, side: side));
             x = x2 + 1;
           } else {
             x++;
@@ -424,19 +451,12 @@ class ArenaBuilder {
       for (final side in const [-1, 1]) {
         var z = 0;
         while (z < geo.gh) {
-          if (playable(x, z) && !playable(x + side, z)) {
+          if (p(x, z) && !p(x + side, z)) {
             var z2 = z;
-            while (z2 + 1 < geo.gh &&
-                playable(x, z2 + 1) &&
-                !playable(x + side, z2 + 1)) {
+            while (z2 + 1 < geo.gh && p(x, z2 + 1) && !p(x + side, z2 + 1)) {
               z2++;
             }
-            final len = (z2 - z + 1) * geo.cell + 0.6;
-            final cz = geo.worldZ((z + z2) / 2);
-            final cx = geo.worldX(x.toDouble()) + side * (geo.cell / 2 + 0.3);
-            b.add(Object3D.box(0.6, 1.16, len)
-                .at(cx, 0.58, cz)
-                .color(wallColor));
+            runs.add((alongX: false, line: x, from: z, to: z2, side: side));
             z = z2 + 1;
           } else {
             z++;
@@ -444,6 +464,7 @@ class ArenaBuilder {
         }
       }
     }
+    return runs;
   }
 
   /// Расставляет декор препятствий: детерминированный сид → у уровня всегда

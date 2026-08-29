@@ -465,6 +465,11 @@ class SnakeGame extends Engine3D {
   @visibleForTesting
   (int, int) get gridForTest => (_gw, _gh);
 
+  /// Форма поля так, как её видит ИГРА — чтобы проверять по ней постройку
+  /// сцены, а не по второй копии тех же правил в тесте.
+  @visibleForTesting
+  ArenaGeometry get geoForTest => _geo;
+
   /// Проходима ли клетка: внутри поля, в его форме и без препятствия.
   @visibleForTesting
   bool passableForTest(int x, int z) =>
