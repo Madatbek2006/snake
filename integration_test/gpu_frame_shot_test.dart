@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:integration_test/integration_test.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tiny3d/render/dynamic_resolution.dart';
 import 'package:tiny3d/render/renderer3d.dart' show ShadingMode;
 import 'package:tiny3d/world/game_object.dart';
 
@@ -49,6 +50,9 @@ import 'package:snake/state/model_store.dart';
 ///   GS_STEPS=<число>          кадров прогрева: длиннее змейка — больше сцена
 ///   GS_CHURN=<число>          гонять update+кадр и следить за ростом кэша
 ///   GS_DUMP=<ширина>          вывести кадр в stdout как base64 (см. ниже)
+///   GS_RESSCALE=<0..1>        закрепить множитель внутреннего разрешения
+///                             (шкала из одной ступени). Для парного замера
+///                             «сколько стоит заполнение»
 ///   GS_SUN=x,y,z              направление солнца. Блик виден только там, где
 ///                             солнце и камера стоят зеркально к поверхности —
 ///                             без этой ручки не отличить «формула не умеет»
@@ -85,6 +89,7 @@ void main() {
     const shadingEnv = String.fromEnvironment('GS_SHADING');
     const shinEnv = String.fromEnvironment('GS_SHIN');
     const specAllEnv = String.fromEnvironment('GS_SPEC_ALL');
+    const resScaleEnv = String.fromEnvironment('GS_RESSCALE');
     const sunEnv = String.fromEnvironment('GS_SUN'); // "x,y,z" — куда светит
     // Ширина кадра, выводимого в stdout base64. 0 — не выводить.
     const dumpW = int.fromEnvironment('GS_DUMP');
@@ -116,6 +121,12 @@ void main() {
     }
 
     final r = game.renderer3d;
+    // Закрепляем внутреннее разрешение шкалой из ОДНОЙ ступени: регулятор при
+    // этом никуда не двинется, и кадр гарантированно снят в заданном масштабе.
+    if (resScaleEnv.isNotEmpty) {
+      r.dynamicResolution =
+          DynamicResolution(ladder: [double.parse(resScaleEnv)]);
+    }
     // Свет — из рига, ровно как это делает Engine3D перед каждым кадром.
     final lg = game.lighting;
     // Ручка света: правим РИГ, а не подменяем рендерер — так кадр остаётся
@@ -257,7 +268,9 @@ void main() {
       print('[gpu-shot/темп] $frames кадров за ${sw.elapsedMilliseconds} мс = '
           '${(sw.elapsedMilliseconds / frames).toStringAsFixed(2)} мс/кадр '
           '(${(frames * 1000 / sw.elapsedMilliseconds).toStringAsFixed(0)} fps) '
-          '— свет=${r.gpuPerPixelLight ? 'попиксельный' : 'вершинный'}');
+          '— свет=${r.gpuPerPixelLight ? 'попиксельный' : 'вершинный'}, '
+          'разрешение ×${r.stats.resolutionScale} (высота ${r.stats.gpuHeight}), '
+          'отправка ${r.stats.sceneMs.toStringAsFixed(2)} мс');
     }
 
     // ── Кадр ОБЯЗАН быть аппаратным и настроенным КАК В ИГРЕ ───────────────
