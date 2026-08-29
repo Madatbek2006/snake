@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:snake/game/snake_game.dart';
@@ -23,11 +25,20 @@ void main() {
   // Глушим канал, а не игру: подменять её код ради теста значило бы проверять
   // не ту игру, в которую играют.
   setUpAll(() {
-    // Плагин звука тянет за собой ещё и путь к временной папке.
-    const channels = <String, Object?>{
+    // Плагин звука тянет за собой ещё и путь к временной папке. Отдавать ему
+    // '.' НЕЛЬЗЯ, и это стоило репозиторию мусора: точка — это корень проекта,
+    // и audioplayers складывал туда свой кэш, создавая каталог со случайным
+    // именем вида «08c1fa45-…/sfx/eat.wav» ПРИ КАЖДОМ ПРОГОНЕ. За ночь их
+    // накопилось 19, и они разъехались по десяти коммитам, потому что я
+    // добавлял правки командой `git add -A`, не глядя.
+    //
+    // Отдаём НАСТОЯЩУЮ временную папку: тогда кэшу есть куда лечь, и в
+    // репозиторий он не попадает.
+    final tmp = Directory.systemTemp.createTempSync('snake_test_').path;
+    final channels = <String, Object?>{
       'xyz.luan/audioplayers.global': null,
       'xyz.luan/audioplayers': null,
-      'plugins.flutter.io/path_provider': '.',
+      'plugins.flutter.io/path_provider': tmp,
     };
     channels.forEach((name, reply) {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
