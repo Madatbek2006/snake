@@ -85,31 +85,52 @@ const String _kPrefClassicSize = 'classicSize';
 
 /// Загружает сохранённые настройки и подписывает автосохранение на изменения.
 /// Вызывается один раз в [main] (в фоне — не блокирует первый кадр).
+/// Прочитать одно сохранённое значение, не рискуя остальными.
+///
+/// ЗАЧЕМ ПООТДЕЛЬНОСТИ. Раньше всё чтение стояло под ОДНИМ перехватом, и
+/// спотыкание любого поля пропускало все следующие. Само по себе это выглядело
+/// безобидно («поиграем с настройками по умолчанию»), но дальше срабатывала
+/// цепочка: прогресс по уровням оставался нулевым, слушатели навешивались, и
+/// ПЕРВОЕ ЖЕ изменение настроек записывало этот ноль поверх сохранённого
+/// прогресса. Один негодный байт стирал пройденные уровни насовсем.
+///
+/// Спотыкание тут не выдумка: тип ключа мог смениться между версиями игры —
+/// ровно этого опасается проверка размера поля ниже.
+T? _read<T>(T? Function() get) {
+  try {
+    return get();
+  } catch (_) {
+    return null; // это поле потеряно, остальные — нет
+  }
+}
+
 Future<void> loadSettings() async {
   try {
     final p = await SharedPreferences.getInstance();
     _prefs = p;
-    final idx = p.getInt(_kPrefIndex);
+    final idx = _read(() => p.getInt(_kPrefIndex));
     if (idx != null && idx >= 0 && idx <= kCustomIndex) gSkinIndex.value = idx;
-    final h = p.getDouble(_kPrefHue);
-    final s = p.getDouble(_kPrefSat);
-    final v = p.getDouble(_kPrefVal);
-    if (h != null && s != null && v != null) {
+    final h = _read(() => p.getDouble(_kPrefHue));
+    final s = _read(() => p.getDouble(_kPrefSat));
+    final v = _read(() => p.getDouble(_kPrefVal));
+    // Нечисловое значение отсеиваем ДО clamp: он на нём бросает исключение.
+    if (h != null && s != null && v != null &&
+        h.isFinite && s.isFinite && v.isFinite) {
       gCustomHsv.value = HSVColor.fromAHSV(
           1, h.clamp(0.0, 359.9), s.clamp(0.0, 1.0), v.clamp(0.0, 1.0));
     }
-    final vm = p.getInt(_kPrefView);
+    final vm = _read(() => p.getInt(_kPrefView));
     if (vm != null && vm >= 0 && vm < SnakeView.values.length) {
       gView.value = SnakeView.values[vm];
     }
-    final lp = p.getInt(_kPrefLevel);
+    final lp = _read(() => p.getInt(_kPrefLevel));
     if (lp != null) gLevelProgress.value = lp.clamp(0, kLevels.length);
-    final cs = p.getInt(_kPrefClassicSize);
+    final cs = _read(() => p.getInt(_kPrefClassicSize));
     // Принимаем только известный размер: список мог измениться между версиями.
     if (cs != null && kClassicSizes.any((o) => o.$1 == cs)) {
       gClassicSize.value = cs;
     }
-    gTutorialSeen = p.getBool(_kPrefTutorial) ?? false;
+    gTutorialSeen = _read(() => p.getBool(_kPrefTutorial)) ?? false;
   } catch (_) {
     // Prefs недоступны — играем с дефолтами, без сохранения.
   }
