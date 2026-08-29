@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:snake/game/snake_game.dart';
 import 'package:snake/models/cell.dart';
+import 'package:snake/models/level.dart';
 
 /// ============================================================================
 /// ПРАВИЛА ИГРЫ
@@ -198,6 +199,96 @@ void main() {
       final head = g.bodyForTest.first;
       expect(head.x, 5, reason: 'по X голова остаться должна');
       expect(head.z, isNot(5), reason: 'а по Z — сдвинуться');
+    });
+  });
+
+  group('победа', () {
+    /// Игра на конкретном уровне (у уровня есть цель по счёту).
+    Future<SnakeGame> levelGame(SnakeLevel lvl) async {
+      final g = SnakeGame(level: lvl, randomSeed: 20260829);
+      await g.onLoad();
+      return g;
+    }
+
+    test('в режиме уровней победа наступает по ЦЕЛИ, а не по полю', () async {
+      // Поле уровня огромно, заполнить его нереально — выигрывают по счёту.
+      final lvl = kLevels.first;
+      final g = await levelGame(lvl);
+      g.score.value = lvl.targetScore - 1; // не хватает одного яблока
+      g.setupForTest(
+        body: const [Cell(5, 5), Cell(5, 6)],
+        dir: const Cell(1, 0),
+        apple: const Cell(6, 5),
+      );
+      expect(g.won.value, isFalse);
+      g.stepForTest();
+      expect(g.won.value, isTrue, reason: 'цель достигнута, а победы нет');
+    });
+
+    test('до цели победы НЕТ', () async {
+      // Пара к предыдущему: иначе тот доказывал бы лишь «побеждает всегда».
+      final lvl = kLevels.first;
+      final g = await levelGame(lvl);
+      g.score.value = lvl.targetScore - 2;
+      g.setupForTest(
+        body: const [Cell(5, 5), Cell(5, 6)],
+        dir: const Cell(1, 0),
+        apple: const Cell(6, 5),
+      );
+      g.stepForTest();
+      expect(g.won.value, isFalse);
+      expect(g.score.value, lvl.targetScore - 1);
+    });
+
+    test('после победы новое яблоко НЕ появляется', () async {
+      // Партия окончена: подкидывать еду не за чем, и её появление под
+      // экраном победы выглядело бы как продолжение игры.
+      final lvl = kLevels.first;
+      final g = await levelGame(lvl);
+      g.score.value = lvl.targetScore - 1;
+      g.setupForTest(
+        body: const [Cell(5, 5), Cell(5, 6)],
+        dir: const Cell(1, 0),
+        apple: const Cell(6, 5),
+      );
+      g.stepForTest();
+      expect(g.won.value, isTrue);
+      // Яблоко осталось там, где его съели, — новое не разложено.
+      expect(g.appleForTest, const Cell(6, 5));
+    });
+
+    test('после победы шаги больше ничего не меняют', () async {
+      final lvl = kLevels.first;
+      final g = await levelGame(lvl);
+      g.score.value = lvl.targetScore - 1;
+      g.setupForTest(
+        body: const [Cell(5, 5), Cell(5, 6)],
+        dir: const Cell(1, 0),
+        apple: const Cell(6, 5),
+      );
+      g.stepForTest();
+      final body = g.bodyForTest;
+      final score = g.score.value;
+      g.update(1.0);
+      expect(g.bodyForTest, body);
+      expect(g.score.value, score);
+    });
+
+    test('в КЛАССИКЕ цели по счёту нет — играют, пока не заполнят поле',
+        () async {
+      // Классика без уровня: сколько бы ни съели, победа не наступает, пока
+      // тело не займёт всё свободное поле. Проверяем, что счёт сам по себе
+      // победы не даёт.
+      final g = await game();
+      g.score.value = 999;
+      g.setupForTest(
+        body: const [Cell(5, 5), Cell(5, 6)],
+        dir: const Cell(1, 0),
+        apple: const Cell(6, 5),
+      );
+      g.stepForTest();
+      expect(g.won.value, isFalse,
+          reason: 'в классике победу даёт заполненное поле, а не счёт');
     });
   });
 
