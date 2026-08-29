@@ -186,8 +186,13 @@ void main() {
   group('поворот', () {
     test('разворот на 180° запрещён — иначе мгновенная смерть', () async {
       final g = await game();
+      // ТЕЛО ИЗ ТРЁХ КЛЕТОК, и это не мелочь. С телом из двух развернувшаяся
+      // голова входит в клетку ПОСЛЕДНЕГО элемента — то есть законно уходящего
+      // хвоста, — и смерти не происходит независимо от того, работает запрет
+      // или нет. Мутационный прогон это и показал: запрет можно было
+      // превратить в мёртвый код, и тест оставался зелёным.
       g.setupForTest(
-        body: const [Cell(5, 5), Cell(4, 5)],
+        body: const [Cell(5, 5), Cell(4, 5), Cell(3, 5)],
         dir: const Cell(1, 0), // идём вправо
       );
       // Два поворота подряд в одну сторону складываются в разворот. Второй
@@ -196,6 +201,13 @@ void main() {
       g.stepForTest();
       expect(g.gameOver.value, isFalse,
           reason: 'разворот пропущен — змейка убилась о собственную шею');
+      // ПЕРВЫЙ поворот применяется (курс становится (0,−1)), а второй —
+      // отклоняется, потому что он и есть разворот относительно фактического
+      // курса. Значит голова уходит НАЛЕВО, а не назад.
+      expect(g.dirForTest, const Cell(0, -1),
+          reason: 'курс не тот: применились либо оба поворота, либо ни одного');
+      expect(g.bodyForTest.first, const Cell(5, 4),
+          reason: 'голова пошла не налево');
     });
 
     test('обычный поворот применяется', () async {
@@ -205,11 +217,27 @@ void main() {
         dir: const Cell(1, 0),
         apple: const Cell(0, 0),
       );
+      // СТОРОНА ПОВОРОТА ПРОВЕРЯЕТСЯ ЯВНО. Раньше здесь стояло «по X остаться,
+      // по Z сдвинуться» — этому одинаково удовлетворяют оба поворота, и
+      // перевёрнутый руль (влево едет вправо) проходил мимо.
+      //
+      // Ось экрана: змейка смотрит в +X, «налево» для неё — это −Z (модель
+      // стоит лицом в +Z, слева от курса +X лежит −Z).
       g.turnLeft();
       g.stepForTest();
-      final head = g.bodyForTest.first;
-      expect(head.x, 5, reason: 'по X голова остаться должна');
-      expect(head.z, isNot(5), reason: 'а по Z — сдвинуться');
+      expect(g.bodyForTest.first, const Cell(5, 4),
+          reason: 'поворот налево увёл голову не туда — руль перевёрнут?');
+
+      final g2 = await game();
+      g2.setupForTest(
+        body: const [Cell(5, 5), Cell(4, 5)],
+        dir: const Cell(1, 0),
+        apple: const Cell(0, 0),
+      );
+      g2.turnRight();
+      g2.stepForTest();
+      expect(g2.bodyForTest.first, const Cell(5, 6),
+          reason: 'поворот направо увёл голову не туда');
     });
   });
 
@@ -371,6 +399,173 @@ void main() {
     });
   });
 
+  group('дыры, которые нашёл мутационный прогон', () {
+    // Каждая проверка здесь закрывает поломку, которую прежние 82 теста
+    // пропускали молча. Названия — то, что увидел бы игрок.
+
+    test('убивает КАЖДАЯ из четырёх стен, а не только левая', () async {
+      // Раньше проверялся один левый край. Сдвиг границы по нижнему краю на
+      // клетку проходил мимо — и не безобидно: ключ клетки `x*_gh + z` при
+      // z == _gh совпадает с ключом (x+1, 0), то есть выход за нижний край
+      // выглядит для игры входом в СОСЕДНИЙ СТОЛБЕЦ. Голова уезжает за поле,
+      // и партия продолжается.
+      for (final (name, start, dir) in [
+        ('левая', const Cell(0, 5), const Cell(-1, 0)),
+        ('правая', null, const Cell(1, 0)),
+        ('верхняя', const Cell(5, 0), const Cell(0, -1)),
+        ('нижняя', null, const Cell(0, 1)),
+      ]) {
+        final g = await game();
+        final (gw, gh) = g.gridForTest;
+        final from = start ??
+            (dir.x > 0 ? Cell(gw - 1, 5) : Cell(5, gh - 1));
+        g.setupForTest(body: [from], dir: dir);
+        g.stepForTest();
+        expect(g.gameOver.value, isTrue,
+            reason: '$name стена не убивает: из $from шагнули за поле и живы');
+      }
+    });
+
+    test('препятствие уровня убивает', () async {
+      // Набор ни разу не ставил голову в клетку камня: удаление проверки
+      // препятствий проходило мимо, и змейка ездила сквозь лес.
+      final lvl = kLevels.firstWhere((l) => l.obstacles.isNotEmpty);
+      final g = SnakeGame(randomSeed: 1, level: lvl);
+      await g.onLoad();
+      final o = lvl.obstacles.first;
+      // Встаём вплотную слева от препятствия и шагаем в него.
+      g.setupForTest(body: [Cell(o.x - 1, o.z)], dir: const Cell(1, 0));
+      g.stepForTest();
+      expect(g.gameOver.value, isTrue,
+          reason: '${lvl.name}: змейка прошла сквозь препятствие '
+              '(${o.x},${o.z})');
+    });
+
+    test('ХВОСТ уходит, а не шея — тело остаётся цельным', () async {
+      // Прежняя проверка смотрела только ДЛИНУ, поэтому «снимать не хвост, а
+      // шею» проходило: длина та же, а тело рвётся на части и хвост навсегда
+      // прибит к клетке рождения.
+      final g = await game();
+      g.setupForTest(
+        body: const [Cell(5, 5), Cell(4, 5), Cell(3, 5)],
+        dir: const Cell(1, 0),
+        apple: const Cell(0, 0),
+      );
+      g.stepForTest();
+      expect(g.bodyForTest, const [Cell(6, 5), Cell(5, 5), Cell(4, 5)],
+          reason: 'тело сдвинулось не как змейка: ушёл не хвост');
+    });
+
+    test('ТЕМП растёт с едой и упирается в потолок', () async {
+      // Разгон не проверялся ничем: его можно было отключить целиком.
+      final g = await game();
+      final start = g.stepIntervalForTest;
+      expect(start, greaterThan(0), reason: 'шаг нулевой длины');
+
+      var prev = start;
+      for (var i = 0; i < 4; i++) {
+        g.setupForTest(
+          body: const [Cell(5, 5)],
+          dir: const Cell(1, 0),
+          apple: const Cell(6, 5),
+        );
+        g.stepForTest(); // съедаем
+        expect(g.stepIntervalForTest, lessThan(prev),
+            reason: 'после ${i + 1}-го яблока темп не вырос');
+        prev = g.stepIntervalForTest;
+      }
+      // Дальше разгон обязан упереться: иначе игра станет неиграбельной.
+      for (var i = 0; i < 6; i++) {
+        g.setupForTest(
+          body: const [Cell(5, 5)],
+          dir: const Cell(1, 0),
+          apple: const Cell(6, 5),
+        );
+        g.stepForTest();
+      }
+      expect(g.stepIntervalForTest, equals(prev),
+          reason: 'разгон не остановился: ${g.stepIntervalForTest}');
+    });
+
+    test('КЛАССИКА выиграна, когда тело заняло всё свободное поле', () async {
+      // Ветку победы по заполнению не проверял никто: сравнение >= можно было
+      // сменить на >, и партия зависала бы без экрана победы.
+      final g = await game();
+      final (gw, gh) = g.gridForTest;
+      // Тело во все клетки, кроме одной, куда и кладём яблоко.
+      final all = <Cell>[];
+      for (var x = 0; x < gw; x++) {
+        for (var z = 0; z < gh; z++) {
+          all.add(Cell(x, z));
+        }
+      }
+      final target = all.removeLast();
+      // Голова — сосед целевой клетки, чтобы шагнуть в неё.
+      final head = Cell(target.x, target.z - 1);
+      all.remove(head);
+      g.setupForTest(
+        body: [head, ...all.reversed],
+        dir: const Cell(0, 1),
+        apple: target,
+      );
+      g.stepForTest();
+      expect(g.won.value, isTrue,
+          reason: 'поле заполнено целиком, а победы нет');
+    });
+
+    test('после ПОБЕДЫ игра тоже замирает', () async {
+      // Брат-близнец проверки про проигрыш, и промахивался он так же: один
+      // большой update до шага не доводит.
+      final lvl = kLevels.first;
+      final g = SnakeGame(randomSeed: 3, level: lvl);
+      await g.onLoad();
+      g.setupForTest(
+        body: const [Cell(5, 5)],
+        dir: const Cell(1, 0),
+        apple: const Cell(6, 5),
+      );
+      for (var i = 0; i < lvl.targetScore; i++) {
+        g.setupForTest(
+          body: const [Cell(5, 5)],
+          dir: const Cell(1, 0),
+          apple: const Cell(6, 5),
+        );
+        g.stepForTest();
+      }
+      expect(g.won.value, isTrue, reason: 'цель уровня не засчитана');
+      final body = g.bodyForTest;
+      for (var i = 0; i < 60; i++) {
+        g.update(1 / 60);
+      }
+      expect(g.bodyForTest, body,
+          reason: 'под экраном победы змейка продолжила ползти');
+    });
+
+    test('яблоко встаёт СЛУЧАЙНО, а не всегда в один угол', () async {
+      // Замена случайной клетки на первую свободную проходила мимо: спавн
+      // проверялся только на «клетка проходима и не под змейкой».
+      final seen = <Cell>{};
+      for (var seed = 0; seed < 12; seed++) {
+        final g = SnakeGame(randomSeed: seed);
+        await g.onLoad();
+        seen.add(g.appleForTest);
+      }
+      expect(seen.length, greaterThan(3),
+          reason: 'на двенадцати сидах яблоко встало всего в ${seen.length} '
+              'разных клеток — раскладка перестала быть случайной');
+    });
+
+    test('один и тот же сид даёт одну и ту же партию', () async {
+      // Обратная сторона: без воспроизводимости снимки кадров перестали бы
+      // что-либо значить.
+      final a = SnakeGame(randomSeed: 777);
+      await a.onLoad();
+      final b = SnakeGame(randomSeed: 777);
+      await b.onLoad();
+      expect(a.appleForTest, b.appleForTest);
+    });
+  });
+
   test('после конца партии шаги больше ничего не меняют', () async {
     // Иначе «мёртвая» змейка продолжала бы ползти и набирать очки под
     // экраном проигрыша.
@@ -380,8 +575,16 @@ void main() {
     expect(g.gameOver.value, isTrue);
     final body = g.bodyForTest;
     final score = g.score.value;
-    g.update(1.0);
-    expect(g.bodyForTest, body);
+    // ГОНЯЕМ МНОГО ОБЫЧНЫХ КАДРОВ, а не один большой update. Раньше здесь
+    // стояло `g.update(1.0)` — и тест не проверял НИЧЕГО: предохранитель
+    // режет кадр до 1/15 с ≈ 0.067 с, а шаг длится 0.20 с, так что до
+    // единственного шага не хватало даже одного кадра, и тело сравнивалось
+    // само с собой. Мутационный прогон снял заморозку целиком, и тест
+    // остался зелёным.
+    for (var i = 0; i < 60; i++) {
+      g.update(1 / 60);
+    }
+    expect(g.bodyForTest, body, reason: 'мёртвая змейка продолжила ползти');
     expect(g.score.value, score);
   });
 }
