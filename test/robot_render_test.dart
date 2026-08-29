@@ -3,11 +3,14 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'dart:ui' show Color;
 
 import 'package:flutter_test/flutter_test.dart';
+
+import 'frame_checks.dart';
 import 'package:tiny3d/build/material.dart';
 import 'package:tiny3d/camera3d.dart';
 import 'package:tiny3d/math/transform3d.dart';
@@ -151,6 +154,12 @@ void main() {
     const hRes = 520;
     const aspect = 16 / 9;
     final r = Renderer3D(resolutionHeight: hRes);
+    // Кадр ОДНОГО ФОНА — эталон для «модель доехала» (см. frame_checks.dart).
+    final background = Uint32List.fromList(
+        (Renderer3D(resolutionHeight: hRes)..renderFrame(aspect, cam, const [],
+                pointLights: lights, sunDirection: Vector3(-0.4, -1.0, -0.35)))
+            .debugFrameColor);
+
     r.renderFrame(aspect, cam, objs,
         pointLights: lights, sunDirection: Vector3(-0.4, -1.0, -0.35));
 
@@ -168,5 +177,6 @@ void main() {
     print('rendered $out  (scale=$scale yawOff=$yawOff headFlip=$headFlip, '
         'objs=${objs.length})');
     expect(objs, isNotEmpty);
+    expectModelVisible(color, background, reason: 'робот');
   }, tags: ['bench']);
 }

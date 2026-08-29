@@ -3,9 +3,12 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
+
+import 'frame_checks.dart';
 import 'package:tiny3d/render/blender_manifest.dart';
 import 'package:tiny3d/render/glb_loader.dart';
 import 'package:tiny3d/render/renderer3d.dart';
@@ -51,6 +54,18 @@ void main() {
       backgroundTop: const ui.Color(0xFF152A40),
       backgroundBottom: const ui.Color(0xFF0A1622),
     );
+    // Кадр ОДНОГО ФОНА — эталон для «модель доехала» (см. frame_checks.dart).
+    final background = Uint32List.fromList((Renderer3D(
+      resolutionHeight: hRes,
+      ambient: 0.6,
+      sunWeight: 0.55,
+      backgroundTop: const ui.Color(0xFF152A40),
+      backgroundBottom: const ui.Color(0xFF0A1622),
+    )..renderFrame(aspect, viewer.camera3d, const [],
+            pointLights: viewer.sceneLights,
+            sunDirection: Vector3(-0.4, -1.0, -0.35)))
+        .debugFrameColor);
+
     r.renderFrame(aspect, viewer.camera3d, List.of(viewer.transientObjects),
         pointLights: viewer.sceneLights,
         sunDirection: Vector3(-0.4, -1.0, -0.35));
@@ -68,5 +83,6 @@ void main() {
     // ignore: avoid_print
     print('viewer shot -> $out (objs=${viewer.transientObjects.length})');
     expect(viewer.transientObjects, isNotEmpty);
+    expectModelVisible(color, background, reason: 'просмотрщик моделей');
   }, tags: ['bench']);
 }

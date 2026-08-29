@@ -3,9 +3,12 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
+
+import 'frame_checks.dart';
 import 'package:tiny3d/render/renderer3d.dart';
 import 'package:vector_math/vector_math_64.dart';
 
@@ -33,6 +36,15 @@ void main() {
     }
 
     const w = 720, h = 300; // ×2 от виджета 360×150, тот же аспект 2.4
+
+    // Кадр ОДНОГО ФОНА — эталон для проверки «модель доехала». Без него
+    // проверка ловится на градиенте фона: см. шапку frame_checks.dart.
+    final bgOnly = Renderer3D(resolutionHeight: h)
+      ..renderFrame(w / h, game.camera3d, const [],
+          pointLights: game.sceneLights,
+          sunDirection: Vector3(-0.4, -1.0, -0.35));
+    final background = Uint32List.fromList(bgOnly.debugFrameColor);
+
     final r = Renderer3D(resolutionHeight: h);
     r.renderFrame(w / h, game.camera3d, [
       ...game.scene.statics,
@@ -52,5 +64,6 @@ void main() {
     // ignore: avoid_print
     print('menu preview -> $out (objs=${game.transientObjects.length})');
     expect(game.transientObjects, isNotEmpty);
+    expectModelVisible(color, background, reason: 'превью меню');
   }, tags: ['bench']);
 }
