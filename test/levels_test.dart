@@ -2,6 +2,8 @@
 // препятствия внутри игровой формы, спавн и стартовый коридор свободны,
 // клетки не дублируются, арки корректны.
 
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:snake/models/level.dart';
@@ -182,6 +184,112 @@ void main() {
               'отрезаны от спавна — там может появиться недостижимая еда');
     }
   });
+  group('дыры, которые нашёл мутационный прогон', () {
+
+    test('цель уровня ДОСТИЖИМА, а не просто больше нуля', () {
+      // Проверка называлась «достижимая цель», а требовала лишь targetScore > 0.
+      // Верхней границы не было, и цель в 999 очков на поле 25×25 её
+      // устраивала — уровень непроходим, а набор зелёный.
+      for (final lvl in kLevels) {
+        final playable = playableOf(lvl);
+        final blocked = blockedOf(lvl);
+        final free = playable.length - blocked.length;
+        expect(lvl.targetScore, lessThan(free),
+            reason: '${lvl.name}: цель ${lvl.targetScore} при $free свободных '
+                'клетках — столько яблок на поле не поместится');
+      }
+    });
+
+    test('размер поля СОВПАДАЕТ с тем, что обещает описание', () {
+      // Сетку не сверял ни один тест — ни с описанием, ни с чем-либо ещё.
+      // Урезать поле на целый столбец можно было незаметно. А описание размер
+      // называет, и это второй, независимый источник правды.
+      final re = RegExp(r'(\d+)\s*[×x]\s*(\d+)');
+      var checked = 0;
+      for (final lvl in kLevels) {
+        final m = re.firstMatch(lvl.description);
+        if (m == null) continue;
+        checked++;
+        expect([int.parse(m.group(1)!), int.parse(m.group(2)!)],
+            [lvl.gridW, lvl.gridH],
+            reason: '${lvl.name}: описание обещает ${m.group(0)}, '
+                'а поле ${lvl.gridW}×${lvl.gridH}');
+      }
+      expect(checked, greaterThan(3),
+          reason: 'размеры называют всего $checked описаний — проверять нечего');
+    });
+
+    test('форма поля ЗАНИМАЕТ всю объявленную сетку', () {
+      // Если поле объявлено 19×19, а комнаты покрывают только 17 строк, то
+      // объявленный размер — неправда: у одного края поля выступ есть, у
+      // противоположного обрыв. Прежние проверки требовали лишь, чтобы
+      // препятствия и спавн лежали ВНУТРИ формы, а сама форма могла ужаться.
+      for (final lvl in kLevels) {
+        if (lvl.rooms.isEmpty) continue;
+        var maxX = 0, maxZ = 0, minX = 1 << 30, minZ = 1 << 30;
+        for (final r in lvl.rooms) {
+          minX = math.min(minX, r.$1);
+          minZ = math.min(minZ, r.$2);
+          maxX = math.max(maxX, r.$1 + r.$3);
+          maxZ = math.max(maxZ, r.$2 + r.$4);
+        }
+        expect([minX, minZ, maxX, maxZ], [0, 0, lvl.gridW, lvl.gridH],
+            reason: '${lvl.name}: форма занимает x $minX..$maxX, z $minZ..$maxZ '
+                'при поле ${lvl.gridW}×${lvl.gridH} — объявленный размер '
+                'больше настоящего');
+      }
+    });
+
+    test('коридор «Вулкана» перекрыт аркой — иначе уровень теряет замысел', () {
+      // ПОЧЕМУ ПРОВЕРКА ИМЕННАЯ, А НЕ ОБЩАЯ. Сначала я написал общее правило
+      // «закрой любую арку — поле развалится». Оно упало на «Лесе»: там арка
+      // стоит посреди открытого поля, это УКРАШЕНИЕ, под которым просто
+      // проходят. Арки в игре двух родов — ворота и декорация, — а данные их
+      // никак не различают, и вывести одно из другого нельзя.
+      //
+      // Поэтому закрепляется то, что можно закрепить честно: у «Вулкана» две
+      // камеры соединены ТОЛЬКО пролётом арки, и об этом прямо сказано в
+      // комментарии рядом с раскладкой. Разверни арку на 90° — опоры встанут
+      // вдоль стены, проход останется открытым рядом, и замысел уровня
+      // исчезнет. Мутационный прогон это и проделал: набор остался зелёным.
+      //
+      // Проверка сломается, если уровень СОЗНАТЕЛЬНО перерисуют — и это
+      // правильно: перерисовка должна заставить перечитать замысел.
+      final lvl = kLevels.firstWhere((l) => l.name == 'Вулкан');
+      int key(int x, int z) => x * lvl.gridH + z;
+      final playable = playableOf(lvl);
+      final blocked = blockedOf(lvl);
+
+      final arch = lvl.obstacles.firstWhere((o) => o.kind == ObstacleKind.arch);
+      final closed = <int>{
+        for (var dx = 0; dx < arch.w; dx++)
+          for (var dz = 0; dz < arch.d; dz++) key(arch.x + dx, arch.z + dz),
+      };
+      final free = playable
+          .where((k) => !blocked.contains(k) && !closed.contains(k))
+          .toSet();
+
+      final start = key(lvl.spawnX, lvl.spawnZ);
+      expect(free.contains(start), isTrue, reason: 'спавн оказался под аркой');
+      final seen = <int>{start};
+      final queue = <int>[start];
+      while (queue.isNotEmpty) {
+        final k = queue.removeLast();
+        final x = k ~/ lvl.gridH, z = k % lvl.gridH;
+        for (final (dx, dz) in const [(1, 0), (-1, 0), (0, 1), (0, -1)]) {
+          final nx = x + dx, nz = z + dz;
+          if (nx < 0 || nx >= lvl.gridW || nz < 0 || nz >= lvl.gridH) continue;
+          final n = key(nx, nz);
+          if (!free.contains(n) || !seen.add(n)) continue;
+          queue.add(n);
+        }
+      }
+      expect(seen.length, lessThan(free.length),
+          reason: 'закрыли арку (${arch.x},${arch.z}) w=${arch.w} d=${arch.d}, '
+              'а поле осталось связным: значит она стоит не поперёк коридора '
+              'и вторая камера достижима в обход');
+    });
+  });
 }
 
 /// Смертельные клетки уровня — зеркало `SnakeGame._obstacles`: у арки это
@@ -202,4 +310,5 @@ Set<int> blockedOf(SnakeLevel lvl) {
     }
   }
   return s;
+
 }
