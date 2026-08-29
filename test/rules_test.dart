@@ -292,6 +292,74 @@ void main() {
     });
   });
 
+  group('время: пауза и рывок кадра', () {
+    /// Сколько клеток проехала голова.
+    int distance(Cell a, Cell b) => (a.x - b.x).abs() + (a.z - b.z).abs();
+
+    test('на ПАУЗЕ змейка не двигается и не копит ход', () async {
+      // Если бы время копилось на паузе, при снятии змейка рванула бы сразу на
+      // несколько клеток — обычно прямо в стену, и игрок «проиграл на паузе».
+      final g = await game();
+      g.setupForTest(
+        body: const [Cell(8, 8), Cell(8, 9)],
+        dir: const Cell(1, 0),
+        apple: const Cell(0, 0),
+      );
+      final start = g.bodyForTest.first;
+
+      g.paused = true;
+      for (var i = 0; i < 100; i++) {
+        g.update(0.05); // пять секунд игрового времени на паузе
+      }
+      expect(g.bodyForTest.first, start, reason: 'на паузе змейка поехала');
+
+      g.paused = false;
+      g.update(0.05);
+      expect(distance(g.bodyForTest.first, start), lessThanOrEqualTo(1),
+          reason: 'после снятия паузы змейка прыгнула — значит ход всё-таки '
+              'копился');
+    });
+
+    test('ОДИН ДЛИННЫЙ КАДР не протаскивает змейку через всё поле', () async {
+      // Телефон заснул, приложение свернули, устройство подвисло — и в игру
+      // приходит кадр длиной в секунды. Без ограничения сверху змейка прошла
+      // бы десятки клеток за раз и умерла бы «сама».
+      final g = await game();
+      g.setupForTest(
+        body: const [Cell(8, 8), Cell(8, 9)],
+        dir: const Cell(1, 0),
+        apple: const Cell(0, 0),
+      );
+      final start = g.bodyForTest.first;
+
+      g.update(10.0); // десять секунд одним кадром
+
+      final moved = distance(g.bodyForTest.first, start);
+      expect(moved, lessThanOrEqualTo(2),
+          reason: 'за один кадр пройдено $moved клеток — ограничение шага '
+              'времени не сработало');
+      expect(g.gameOver.value, isFalse,
+          reason: 'змейка успела врезаться за один кадр');
+    });
+
+    test('но время идёт: за много обычных кадров змейка едет', () async {
+      // Пара к двум проверкам выше: без неё они доказывали бы, что игра просто
+      // стоит на месте.
+      final g = await game();
+      g.setupForTest(
+        body: const [Cell(3, 8), Cell(3, 9)],
+        dir: const Cell(1, 0),
+        apple: const Cell(0, 0),
+      );
+      final start = g.bodyForTest.first;
+      for (var i = 0; i < 30; i++) {
+        g.update(0.05);
+      }
+      expect(distance(g.bodyForTest.first, start), greaterThan(1),
+          reason: 'за полторы секунды змейка обязана проехать');
+    });
+  });
+
   test('после конца партии шаги больше ничего не меняют', () async {
     // Иначе «мёртвая» змейка продолжала бы ползти и набирать очки под
     // экраном проигрыша.
