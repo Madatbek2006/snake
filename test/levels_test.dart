@@ -104,6 +104,54 @@ void main() {
     }
   });
 
+  // Стартовый цикл выше проверяет ХВОСТ (клетки sz+1…sz+4), а сама клетка
+  // спавна и то, что ПЕРЕД головой, оставались без присмотра. Обе ошибки в
+  // данных нового уровня дают не кривую картинку, а несыгранную партию.
+  test('клетка СПАВНА свободна — голова не внутри камня', () {
+    for (final lvl in kLevels) {
+      int key(int x, int z) => x * lvl.gridH + z;
+      final k = key(lvl.spawnX, lvl.spawnZ);
+      expect(playableOf(lvl).contains(k), isTrue,
+          reason: '${lvl.name}: спавн (${lvl.spawnX},${lvl.spawnZ}) вне формы поля');
+      expect(blockedOf(lvl).contains(k), isFalse,
+          reason: '${lvl.name}: спавн внутри препятствия');
+    }
+  });
+
+  test('ПЕРЕД ГОЛОВОЙ есть куда шагнуть — иначе смерть на первом шаге', () {
+    // Змейка стартует курсом на −Z (SnakeGame: _dir = Cell(0, -1)).
+    // Камень или край прямо по курсу — это партия, проигранная раньше, чем
+    // игрок успел коснуться экрана. Требуем ТРИ свободные клетки: одной мало,
+    // на такой скорости повернуть не успеть.
+    const need = 3;
+    for (final lvl in kLevels) {
+      int key(int x, int z) => x * lvl.gridH + z;
+      final playable = playableOf(lvl);
+      final blocked = blockedOf(lvl);
+      for (var i = 1; i <= need; i++) {
+        final z = lvl.spawnZ - i;
+        expect(z, greaterThanOrEqualTo(0),
+            reason: '${lvl.name}: до края поля ${i - 1} клеток по курсу');
+        final k = key(lvl.spawnX, z);
+        expect(playable.contains(k) && !blocked.contains(k), isTrue,
+            reason: '${lvl.name}: на $i-м шаге по курсу (${lvl.spawnX},$z) '
+                'стена или препятствие');
+      }
+    }
+  });
+
+  test('у каждого уровня своё имя и достижимая цель', () {
+    final names = <String>{};
+    for (final lvl in kLevels) {
+      expect(lvl.name.trim(), isNotEmpty, reason: 'уровень без имени');
+      expect(names.add(lvl.name), isTrue,
+          reason: 'имя «${lvl.name}» встречается дважды — в списке уровней '
+              'их будет не различить');
+      expect(lvl.targetScore, greaterThan(0),
+          reason: '${lvl.name}: цель ${lvl.targetScore} — уровень выигран сразу');
+    }
+  });
+
   // Еда встаёт в ЛЮБУЮ свободную клетку поля. Если часть поля отрезана
   // препятствиями, яблоко рано или поздно появится там, куда не доползти, и
   // уровень станет непроходимым. Проверяем, что свободные клетки связны.
