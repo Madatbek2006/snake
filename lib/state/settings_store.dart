@@ -134,12 +134,47 @@ Future<void> loadSettings() async {
   } catch (_) {
     // Prefs недоступны — играем с дефолтами, без сохранения.
   }
-  // Автосохранение при любом изменении выбора/цвета/вида/прогресса.
-  gSkinIndex.addListener(_save);
-  gCustomHsv.addListener(_save);
-  gView.addListener(_save);
-  gLevelProgress.addListener(_save);
-  gClassicSize.addListener(_save);
+  _attachAutosave();
+}
+
+/// Автосохранение при любом изменении выбора/цвета/вида/прогресса.
+///
+/// СНАЧАЛА СНИМАЕМ, ПОТОМ ВЕШАЕМ. [loadSettings] может быть вызван не один раз
+/// (перезапуск сцены, тесты), а [ValueNotifier] одинаковых слушателей не
+/// объединяет: без снятия каждый вызов добавлял бы ещё одну копию, и одно
+/// изменение прогресса писало бы в хранилище столько раз, сколько раз
+/// загружались настройки.
+void _attachAutosave() {
+  for (final n in <Listenable>[
+    gSkinIndex,
+    gCustomHsv,
+    gView,
+    gLevelProgress,
+    gClassicSize,
+  ]) {
+    (n as dynamic).removeListener(_save);
+    (n as dynamic).addListener(_save);
+  }
+}
+
+/// Отключить автосохранение — только для тестов.
+///
+/// Без этого проверить защиту чтения было НЕЧЕМ: чтобы поймать снятую защиту,
+/// нужно подменить хранилище одним испорченным ключом, но любое присваивание
+/// настройке дёргает автосохранение, а его запись асинхронна и приземляется
+/// уже ПОСЛЕ подмены, затирая её. Замерено: в хранилище оказывались ключи,
+/// которых тест не клал.
+@visibleForTesting
+void disableAutosaveForTest() {
+  for (final n in <Listenable>[
+    gSkinIndex,
+    gCustomHsv,
+    gView,
+    gLevelProgress,
+    gClassicSize,
+  ]) {
+    (n as dynamic).removeListener(_save);
+  }
 }
 
 void _save() {
