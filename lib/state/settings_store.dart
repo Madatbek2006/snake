@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../models/level.dart';
 import '../models/snake_skin.dart';
 import '../models/snake_view.dart';
 
@@ -26,10 +25,7 @@ final ValueNotifier<HSVColor> gCustomHsv =
 final ValueNotifier<SnakeView> gView =
     ValueNotifier<SnakeView>(SnakeView.thirdPerson);
 
-/// Прогресс режима «Уровни»: индекс первого НЕпройденного уровня.
-final ValueNotifier<int> gLevelProgress = ValueNotifier<int>(0);
-
-/// Сторона квадратного поля в КЛАССИКЕ (в уровнях размер задаёт сам уровень).
+/// Сторона квадратного поля классики.
 /// Только значения из [kClassicSizes].
 final ValueNotifier<int> gClassicSize = ValueNotifier<int>(15);
 
@@ -79,7 +75,6 @@ const String _kPrefHue = 'customHue';
 const String _kPrefSat = 'customSat';
 const String _kPrefVal = 'customVal';
 const String _kPrefView = 'viewMode';
-const String _kPrefLevel = 'levelProgress';
 const String _kPrefTutorial = 'tutorialSeen';
 const String _kPrefClassicSize = 'classicSize';
 
@@ -123,8 +118,6 @@ Future<void> loadSettings() async {
     if (vm != null && vm >= 0 && vm < SnakeView.values.length) {
       gView.value = SnakeView.values[vm];
     }
-    final lp = _read(() => p.getInt(_kPrefLevel));
-    if (lp != null) gLevelProgress.value = lp.clamp(0, kLevels.length);
     final cs = _read(() => p.getInt(_kPrefClassicSize));
     // Принимаем только известный размер: список мог измениться между версиями.
     if (cs != null && kClassicSizes.any((o) => o.$1 == cs)) {
@@ -137,7 +130,7 @@ Future<void> loadSettings() async {
   _attachAutosave();
 }
 
-/// Автосохранение при любом изменении выбора/цвета/вида/прогресса.
+/// Автосохранение при любом изменении выбора/цвета/вида/размера поля.
 ///
 /// СНАЧАЛА СНИМАЕМ, ПОТОМ ВЕШАЕМ. [loadSettings] может быть вызван не один раз
 /// (перезапуск сцены, тесты), а [ValueNotifier] одинаковых слушателей не
@@ -149,7 +142,6 @@ void _attachAutosave() {
     gSkinIndex,
     gCustomHsv,
     gView,
-    gLevelProgress,
     gClassicSize,
   ]) {
     (n as dynamic).removeListener(_save);
@@ -170,7 +162,6 @@ void disableAutosaveForTest() {
     gSkinIndex,
     gCustomHsv,
     gView,
-    gLevelProgress,
     gClassicSize,
   ]) {
     (n as dynamic).removeListener(_save);
@@ -186,7 +177,6 @@ void _save() {
   p.setDouble(_kPrefSat, hsv.saturation);
   p.setDouble(_kPrefVal, hsv.value);
   p.setInt(_kPrefView, gView.value.index);
-  p.setInt(_kPrefLevel, gLevelProgress.value);
   p.setInt(_kPrefClassicSize, gClassicSize.value);
 }
 

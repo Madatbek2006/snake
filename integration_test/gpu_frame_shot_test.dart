@@ -11,7 +11,6 @@ import 'package:tiny3d/render/renderer3d.dart' show ShadingMode;
 import 'package:tiny3d/world/game_object.dart';
 
 import 'package:snake/game/snake_game.dart';
-import 'package:snake/models/level.dart';
 import 'package:snake/models/snake_view.dart';
 import 'package:snake/state/model_store.dart';
 
@@ -34,8 +33,8 @@ import 'package:snake/state/model_store.dart';
 /// ```
 /// Ключи (`--dart-define`):
 ///   GS_VIEW=third|top|first   ракурс камеры
-///   GS_LEVEL=<0..15>          уровень (по умолчанию классика)
 ///   GS_TAG=<имя>              суффикс имени PNG — для парных сравнений
+///   GS_CELLS=<11|15|21|27>    сторона поля классики (своя диорама острова)
 ///   GS_SPEC=<множитель>       умножить specular ВСЕХ материалов перед кадром;
 ///                             прогон с 0 и 1 отвечает на вопрос «доходит ли
 ///                             блик до кадра» без масок и догадок
@@ -79,7 +78,6 @@ void main() {
 
   testWidgets('gpu frame shot', (tester) async {
     const viewName = String.fromEnvironment('GS_VIEW', defaultValue: 'third');
-    const levelEnv = String.fromEnvironment('GS_LEVEL');
     const tag = String.fromEnvironment('GS_TAG', defaultValue: 'gpu');
     const specMul = String.fromEnvironment('GS_SPEC', defaultValue: '1');
     const ceilEnv = String.fromEnvironment('GS_CEILING');
@@ -93,6 +91,8 @@ void main() {
     const sunEnv = String.fromEnvironment('GS_SUN'); // "x,y,z" — куда светит
     // Ширина кадра, выводимого в stdout base64. 0 — не выводить.
     const dumpW = int.fromEnvironment('GS_DUMP');
+    // Сторона поля классики (11/15/21/27) — у каждой своя диорама острова.
+    const cells = int.fromEnvironment('GS_CELLS', defaultValue: 15);
 
     final view = switch (viewName) {
       'top' => SnakeView.topDown,
@@ -103,14 +103,11 @@ void main() {
     await loadSnakeModel();
     expect(gSnakeModel, isNotNull, reason: 'GLB змейки не загрузился');
 
-    final lvlIdx = int.tryParse(levelEnv);
     final game = SnakeGame(
         view: view,
-        level: lvlIdx != null && lvlIdx >= 0 && lvlIdx < kLevels.length
-            ? kLevels[lvlIdx]
-            : null,
         // Сид ОБЯЗАТЕЛЕН: без него яблоко встаёт в разную клетку, и парное
         // сравнение кадров мерит расклад еды, а не правку рендера.
+        classicSize: cells,
         randomSeed: 20250828);
     await game.onLoad();
     // Кадров прогрева: змейка растёт, съедая яблоки, а с ней растёт и число

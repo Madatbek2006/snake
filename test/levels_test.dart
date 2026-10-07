@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:snake/models/level.dart';
 
+import 'level_fixtures.dart';
+
 /// Игровые клетки уровня (объединение комнат; пусто — вся сетка).
 Set<int> playableOf(SnakeLevel lvl) {
   int key(int x, int z) => x * lvl.gridH + z;

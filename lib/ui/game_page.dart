@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:tiny3d/engine/engine_view.dart';
 
 import '../game/snake_game.dart';
-import '../models/level.dart';
 import '../models/snake_view.dart';
 import '../state/settings_store.dart';
 import '../theme.dart';
@@ -10,22 +9,18 @@ import 'control_tutorial.dart';
 import 'widgets.dart';
 
 class GamePage extends StatefulWidget {
-  const GamePage({super.key, this.level});
-
-  /// Уровень режима «Уровни»; null — классика.
-  final SnakeLevel? level;
+  const GamePage({super.key});
 
   @override
   State<GamePage> createState() => _GamePageState();
 }
 
 class _GamePageState extends State<GamePage> {
-  // Каждая партия создаётся с текущими настройками: расцветка + вид камеры,
-  // плюс уровень (если выбран режим «Уровни»).
+  // Каждая партия создаётся с текущими настройками: расцветка, вид камеры
+  // и размер поля классики.
   late final SnakeGame _game = SnakeGame(
     skin: currentSkin(),
     view: gView.value,
-    level: widget.level,
     classicSize: gClassicSize.value,
   );
 
@@ -36,24 +31,7 @@ class _GamePageState extends State<GamePage> {
   @override
   void initState() {
     super.initState();
-    _game.won.addListener(_onWon);
     if (_showTutorial) _game.hold = true;
-  }
-
-  @override
-  void dispose() {
-    _game.won.removeListener(_onWon);
-    super.dispose();
-  }
-
-  // Уровень пройден — двигаем прогресс (сохранится в prefs автоматически).
-  void _onWon() {
-    final lvl = widget.level;
-    if (_game.won.value &&
-        lvl != null &&
-        gLevelProgress.value < lvl.index + 1) {
-      gLevelProgress.value = lvl.index + 1;
-    }
   }
 
   void _dismissTutorial() {
@@ -154,26 +132,11 @@ class _GamePageState extends State<GamePage> {
                 over ? _GameOverPanel(game: _game) : const SizedBox(),
           ),
 
-          // Победа (классика: поле заполнено; уровни: цель достигнута).
+          // Победа: поле заполнено целиком.
           ValueListenableBuilder<bool>(
             valueListenable: _game.won,
-            builder: (context, win, _) {
-              if (!win) return const SizedBox();
-              final lvl = widget.level;
-              final hasNext = lvl != null && lvl.index + 1 < kLevels.length;
-              return _WinPanel(
-                game: _game,
-                level: lvl,
-                onNext: hasNext
-                    ? () => Navigator.of(context).pushReplacement(
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              GamePage(level: kLevels[lvl.index + 1]),
-                        ),
-                      )
-                    : null,
-              );
-            },
+            builder: (context, win, _) =>
+                win ? _WinPanel(game: _game) : const SizedBox(),
           ),
 
           // Обучалка управлению (только первый запуск).
@@ -213,12 +176,6 @@ class _ScorePanel extends StatelessWidget {
               ),
             ),
           ),
-          // В режиме уровней показываем цель: «7 / 12».
-          if (game.level != null)
-            Text(
-              ' / ${game.level!.targetScore}',
-              style: const TextStyle(color: Color(0xFF9FB6C6), fontSize: 16),
-            ),
           const SizedBox(width: 16),
           const Text(
             'рекорд',
@@ -534,18 +491,11 @@ class _GameOverPanel extends StatelessWidget {
 }
 
 class _WinPanel extends StatelessWidget {
-  const _WinPanel({required this.game, this.level, this.onNext});
+  const _WinPanel({required this.game});
   final SnakeGame game;
-
-  /// Уровень (режим «Уровни»); null — классика.
-  final SnakeLevel? level;
-
-  /// Переход к следующему уровню (null — следующего нет или классика).
-  final VoidCallback? onNext;
 
   @override
   Widget build(BuildContext context) {
-    final lvl = level;
     return Center(
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 34, vertical: 28),
@@ -564,9 +514,9 @@ class _WinPanel extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              lvl != null ? 'УРОВЕНЬ ПРОЙДЕН!' : 'ПОБЕДА!',
-              style: const TextStyle(
+            const Text(
+              'ПОБЕДА!',
+              style: TextStyle(
                 color: Color(0xFFB6FF6A),
                 fontSize: 26,
                 fontWeight: FontWeight.w800,
@@ -574,11 +524,9 @@ class _WinPanel extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 10),
-            Text(
-              lvl != null
-                  ? '«${lvl.name}»: цель ${lvl.targetScore} достигнута!'
-                  : 'Ты заполнил всё поле!',
-              style: const TextStyle(color: Colors.white, fontSize: 16),
+            const Text(
+              'Ты заполнил всё поле!',
+              style: TextStyle(color: Colors.white, fontSize: 16),
             ),
             const SizedBox(height: 20),
             Wrap(
@@ -595,16 +543,9 @@ class _WinPanel extends StatelessWidget {
                 PanelButton(
                   icon: Icons.refresh,
                   label: 'Ещё раз',
-                  primary: onNext == null,
+                  primary: true,
                   onTap: game.restart,
                 ),
-                if (onNext != null)
-                  PanelButton(
-                    icon: Icons.arrow_forward_rounded,
-                    label: 'Дальше',
-                    primary: true,
-                    onTap: onNext!,
-                  ),
               ],
             ),
           ],

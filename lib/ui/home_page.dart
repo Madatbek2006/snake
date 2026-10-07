@@ -2,11 +2,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../models/level.dart';
 import '../state/settings_store.dart';
 import '../theme.dart';
 import 'live_snake_preview.dart';
-import 'mode_select_page.dart';
+import 'game_page.dart';
 import 'model_preview_page.dart';
 import 'settings_page.dart';
 
@@ -88,7 +87,7 @@ class HomePage extends StatelessWidget {
                       ),
                       const SizedBox(height: 6),
                       const Text(
-                        'от 1-го и 3-го лица · уровни и классика',
+                        'от 1-го и 3-го лица',
                         style: TextStyle(
                             color: Color(0xFF7F9BB0),
                             fontSize: 13,
@@ -109,19 +108,12 @@ class HomePage extends StatelessWidget {
                       ),
                       const SizedBox(height: 10),
 
-                      // ── Прогресс уровней ──────────────────────────────────
-                      ValueListenableBuilder<int>(
-                        valueListenable: gLevelProgress,
-                        builder: (context, p, _) => _ProgressChip(
-                            done: p, total: kLevels.length),
-                      ),
-                      const SizedBox(height: 26),
+                      const SizedBox(height: 16),
 
                       // ── Кнопки ────────────────────────────────────────────
                       _PlayButton(
                         onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                              builder: (_) => const ModeSelectPage()),
+                          MaterialPageRoute(builder: (_) => const GamePage()),
                         ),
                       ),
                       const SizedBox(height: 14),
@@ -205,51 +197,6 @@ class _GridFloorPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _GridFloorPainter oldDelegate) => false;
-}
-
-/// Чип прогресса уровней: «Уровни: 3/6» с мини-полоской.
-class _ProgressChip extends StatelessWidget {
-  const _ProgressChip({required this.done, required this.total});
-  final int done;
-  final int total;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      decoration: BoxDecoration(
-        color: const Color(0x660C1E2A),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: kPanelBorder),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.flag_rounded, color: Color(0xFFB6FF6A), size: 15),
-          const SizedBox(width: 7),
-          Text('Уровни: $done/$total',
-              style: const TextStyle(
-                  color: Color(0xFFCADCE8),
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600)),
-          const SizedBox(width: 9),
-          SizedBox(
-            width: 54,
-            height: 5,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: LinearProgressIndicator(
-                value: total == 0 ? 0 : done / total,
-                backgroundColor: const Color(0xFF13324A),
-                valueColor:
-                    const AlwaysStoppedAnimation<Color>(Color(0xFFB6FF6A)),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 /// Главная кнопка «Играть»: градиент + неоновая тень.

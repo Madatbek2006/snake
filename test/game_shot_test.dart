@@ -12,9 +12,9 @@ import 'package:tiny3d/render/renderer3d.dart';
 import 'frame_checks.dart';
 
 import 'package:snake/game/snake_game.dart';
-import 'package:snake/models/level.dart';
 import 'package:snake/models/snake_view.dart';
 import 'package:snake/state/model_store.dart';
+
 
 /// Скриншот НАСТОЯЩЕГО игрового кадра: арена, змейка из GLB, еда — с ТЕМИ ЖЕ
 /// [GraphicsSettings], что в игре (ambient/sun/туман/фон), а не с голым
@@ -51,13 +51,8 @@ void main() {
     await loadSnakeModel();
     expect(gSnakeModel, isNotNull, reason: 'GLB змейки не загрузился');
 
-    // GS_LEVEL=<индекс>: снять кадр уровня (иначе классика).
-    final lvlIdx = int.tryParse(Platform.environment['GS_LEVEL'] ?? '');
     final game = SnakeGame(
         view: view,
-        level: lvlIdx != null && lvlIdx >= 0 && lvlIdx < kLevels.length
-            ? kLevels[lvlIdx]
-            : null,
         // Сид: снимок обязан быть повторяемым. Раскладка еды в игре случайная,
         // и без сида два прогона дают РАЗНЫЕ кадры — сравнение «до/после»
         // тогда мерит переехавшее яблоко, а не правку.

@@ -1,10 +1,6 @@
 # ============================================================================
 # НЕБО 360° — эквиректангулярные панорамы для Environment.panoramaAsset
 # ============================================================================
-# По панораме НА УРОВЕНЬ (не на тип окружения): палитра неба обязана сшиваться
-# с туманом и фоном конкретного уровня, а шестой уровень — ночная пустыня в
-# палитре классики, дневному закату там делать нечего.
-#
 # Всё процедурно: вертикальный градиент в цветах уровня, солнце/луна, облака
 # из тайлящегося по долготе value-шума, звёзды, у лавы — дымные клубы и
 # багровое зарево от «моря» снизу.
@@ -13,11 +9,15 @@
 import math
 import random
 import os
+import sys
 
 from PIL import Image
 
 W, H = 1024, 512
 OUT = os.path.join(os.path.dirname(__file__), "..", "assets", "sky")
+# Имена панорам из командной строки — пересобрать только их:
+#   python3 tools/make_skies.py sky_classic
+ONLY = set(sys.argv[1:])
 
 
 def lerp(a, b, t):
@@ -68,10 +68,15 @@ def fbm(noises, u, v):
 
 def make_sky(name, *, top, mid, horizon, below, sun=None, sun_color=None,
              clouds=0.0, cloud_color=(255, 255, 255), stars=0.0, moon=None,
-             glow_band=None, seed=1):
+             glow_band=None, abyss=None, seed=1):
     """[top]→[mid]→[horizon] над горизонтом, [below] под ним (виден редко —
     почти всё закрывает равнина). sun=(lon01, lat01, размер) — светило;
-    glow_band=(цвет, сила) — зарево у горизонта (лава)."""
+    glow_band=(цвет, сила) — зарево у горизонта (лава).
+    abyss=(цвет облаков, густота) — что ПОД горизонтом: звёзды (если есть) и
+    внизу, а под самым горизонтом море облаков. Для парящего острова
+    классики: под ним видно небо, а не пол."""
+    if ONLY and name not in ONLY:
+        return
     rnd = random.Random(seed)
     cloud_noise = [Noise(seed + i, 12 * (2 ** i), 6 * (2 ** i))
                    for i in range(3)]
@@ -83,6 +88,14 @@ def make_sky(name, *, top, mid, horizon, below, sun=None, sun_color=None,
         for _ in range(int(stars * 900)):
             star_field.append((rnd.randrange(W), rnd.randrange(int(H * 0.46)),
                                0.35 + rnd.random() * 0.65))
+    if abyss is not None:
+        # Под горизонтом звёзды реже и тусклее: смотрим сквозь дымку облаков.
+        for _ in range(int(stars * 520)):
+            star_field.append((rnd.randrange(W),
+                               rnd.randrange(int(H * 0.64), H - 2),
+                               0.25 + rnd.random() * 0.4))
+    sea_noise = [Noise(seed + 10 + i, 10 * (2 ** i), 4 * (2 ** i))
+                 for i in range(3)]
 
     for y in range(H):
         v = y / (H - 1)          # 0 — зенит, 0.5 — горизонт, 1 — надир
@@ -119,6 +132,15 @@ def make_sky(name, *, top, mid, horizon, below, sun=None, sun_color=None,
                                 tuple(int(cc * 0.75) for cc in cloud_color),
                                 n)
                     c = mix(c, shade, min(0.85, den * 1.3))
+
+            if abyss is not None and 0.5 < v < 0.86:
+                scol, sden = abyss
+                n = fbm(sea_noise, u, (v - 0.5) * 3.0)
+                # Гуще всего чуть ниже горизонта, к надиру рассеивается.
+                band = math.exp(-((v - 0.58) / 0.09) ** 2)
+                den = max(0.0, n - (1.0 - sden)) / sden * band
+                if den > 0:
+                    c = mix(c, scol, min(0.8, den * 1.4))
 
             px[x, y] = c
 
@@ -159,43 +181,10 @@ def make_sky(name, *, top, mid, horizon, below, sun=None, sun_color=None,
     print(f"[sky] {name}.png")
 
 
-# ── Панорамы: цвета — из палитр уровней (bgTop/bgBottom/fog) ────────────────
-# Уровень 1 «Пруд» (вода, день): голубое небо, кучевые облака, солнце.
-make_sky("sky_lvl0", top=hx(0x1E4A73), mid=hx(0x2B5F8A), horizon=hx(0x7FB6D9),
-         below=hx(0x5E8FB0), sun=(0.68, 0.16, 0.05),
-         sun_color=(255, 244, 214), clouds=0.42, seed=11)
-
-# Уровень 2 «Лес» (сумерки): тёмная зелень, редкие облака, низкое солнце.
-make_sky("sky_lvl1", top=hx(0x0E2233), mid=hx(0x16324A), horizon=hx(0x2E5D50),
-         below=hx(0x1B3A2A), sun=(0.25, 0.30, 0.035),
-         sun_color=(255, 214, 160), clouds=0.30,
-         cloud_color=(184, 200, 196), seed=22)
-
-# Уровень 3 «Каньон» (закат): фиолетовый зенит, оранжевый горизонт,
-# большое низкое солнце.
-make_sky("sky_lvl2", top=hx(0x3B2F4E), mid=hx(0x6E4468), horizon=hx(0xB77B4C),
-         below=hx(0x6E4E3A), sun=(0.5, 0.40, 0.075),
-         sun_color=(255, 208, 150), clouds=0.26,
-         cloud_color=(226, 176, 142), seed=33)
-
-# Уровень 4 «Льды»: бледное холодное небо, перистая дымка, гало солнца.
-make_sky("sky_lvl3", top=hx(0x274C66), mid=hx(0x5E88A6), horizon=hx(0x9FC6DC),
-         below=hx(0x9FC6DC), sun=(0.6, 0.14, 0.03),
-         sun_color=(240, 248, 252), clouds=0.5,
-         cloud_color=(226, 238, 246), seed=44)
-
-# Уровень 5 «Лава»: пепельное небо, дымные клубы, багровое зарево от моря.
-make_sky("sky_lvl4", top=hx(0x120A0E), mid=hx(0x1A0F14), horizon=hx(0x6E2A1C),
-         below=hx(0x3A1A14), clouds=0.5, cloud_color=(52, 34, 34),
-         glow_band=(hx(0xFF5A20), 0.65), seed=55)
-
-# Уровень 6 «Ночная пустыня» (палитра классики): звёзды, луна, тонкие облака.
-make_sky("sky_lvl5", top=hx(0x0A1830), mid=hx(0x10233B), horizon=hx(0x244B63),
-         below=hx(0x16273B), stars=0.8, moon=(0.72, 0.18, 0.028),
-         clouds=0.2, cloud_color=(58, 84, 104), seed=66)
-
-# Классика: «неон в ночи» — глубокая ночь, звёзды, лёгкое бирюзовое свечение
-# у горизонта (перекликается с уголками арены).
-make_sky("sky_classic", top=hx(0x081422), mid=hx(0x0E1E31), horizon=hx(0x1B3A4A),
-         below=hx(0x0F2E36), stars=1.0,
-         glow_band=(hx(0x2BB8A8), 0.14), seed=77)
+# ── Панорама классики ───────────────────────────────────────────────────────
+# Классика — ДЕНЬ над облаками: арена стоит на мультяшном парящем острове
+# (tools/blender/build_classic_island.py). Сочный голубой сверху, светлый
+# горизонт (с ним сшит туман игры), под горизонтом — море облаков.
+make_sky("sky_classic", top=hx(0x2F8FF0), mid=hx(0x5DB4FF), horizon=hx(0xCDEBFF),
+         below=hx(0xA9D6FA), clouds=0.32, cloud_color=(255, 255, 255),
+         abyss=((255, 255, 255), 0.75), seed=77)

@@ -31,7 +31,8 @@ import '../models/level.dart';
 import '../models/snake_skin.dart';
 import '../models/snake_view.dart';
 import '../state/audio_store.dart';
-import '../state/landscape_store.dart';
+import '../state/classic_island_store.dart';
+import '../state/sky_store.dart';
 import '../state/model_store.dart';
 import '../state/platform_gpu.dart';
 import 'arena_builder.dart';
@@ -289,8 +290,8 @@ class SnakeGame extends Engine3D {
         renderBackend:
             gForceCpuRender ? RenderBackend.cpu : RenderBackend.gpu,
         textureFilter: TextureFilter.bilinear,
-        backgroundTop: level?.bgTop ?? const Color(0xFF10233B),
-        backgroundBottom: level?.bgBottom ?? const Color(0xFF244B63),
+        backgroundTop: level?.bgTop ?? const Color(0xFF2F8FF0),
+        backgroundBottom: level?.bgBottom ?? const Color(0xFFCDEBFF),
         backgroundGlow: 0.35,
         backgroundVignette: 0.35,
         // Туман настроен ПОД ПРОФИЛЬ Blender-рельефа, а не наугад. Рельеф
@@ -304,7 +305,8 @@ class SnakeGame extends Engine3D {
         // в сплошном тумане и не выдаёт себя обрывом.
         fogStart: 50,
         fogEnd: 110,
-        fogColor: level?.fog ?? const Color(0xFF16273B),
+        // Классика — день над облаками: туман сшит со светлым горизонтом неба.
+        fogColor: level?.fog ?? const Color(0xFFCDEBFF),
         rasterThreads: 0,
       );
 
@@ -658,13 +660,14 @@ class SnakeGame extends Engine3D {
           color: const Color(0xFF6C8CFF), intensity: 0.8, range: 40);
       return b.build();
     }
-    // Blender-рельеф окружения — свой на тип уровня, кэшируется на сессию.
-    final land = level != null ? await loadLandscape(level!.surround) : null;
-    // Небо 360°: панорама в палитре уровня (горизонт сшит с туманом). Если
-    // не загрузилась — остаётся штатный градиент фона.
-    final sky = await loadSky(level?.index);
-    if (sky != null) environment = sky;
-    return ArenaBuilder(_geo, level, landscape: land).build();
+    // Небо 360° и парящий остров — у классики. Уровень (в игре их сейчас нет;
+    // механика осталась для проверок правил) строится без них.
+    if (level == null) {
+      final sky = await loadSky();
+      if (sky != null) environment = sky;
+    }
+    final island = level == null ? await loadClassicIsland(_gw) : null;
+    return ArenaBuilder(_geo, level, classicIsland: island).build();
   }
 
   @override

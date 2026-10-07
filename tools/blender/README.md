@@ -114,3 +114,22 @@ RS_ONLY=my_rock RS_OUT=/tmp/rock.png flutter test test/robot_render_test.dart
   движка (запекание, GLB, манифест). Обычно его трогать не нужно.
 - [blender_rpc.py](blender_rpc.py) — мост к запущенному Blender (аддон
   BlenderMCP, порт 9876): `scene` / `object <имя>` / `code <файл.py>`.
+
+## Парящий остров классики
+
+[build_classic_island.py](build_classic_island.py) собирает мультяшную диораму
+вокруг поля: остров, поляну поля, естественную кромку (изгородь, валуны,
+брёвна, пни, трава) вместо стен, рощи, облака и островки. Свет, мягкие тени и
+затенение запекаются (Cycles) в текстуры; игра рисует их без освещения
+движка. Диорама своя на каждый размер поля классики (11, 15, 21, 27).
+
+```bash
+for c in 11 15 21 27; do
+  /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
+      --python tools/blender/build_classic_island.py -- --cells $c --bake
+done
+```
+
+Пишет `assets/models/classic_island_<клетки>_<кусок>.glb`; список кусков и
+сторон их текстур — в [classic_island_store.dart](../../lib/state/classic_island_store.dart).
+Быстрые превью из камер игры без запекания: `-- --cells 15 --preview <папка>`.

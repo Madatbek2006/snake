@@ -1,13 +1,13 @@
 import 'dart:math' as math;
 import 'dart:ui' show Color;
 
+import 'package:tiny3d/build/material.dart';
 import 'package:tiny3d/build/object3d.dart';
 import 'package:tiny3d/build/scene_builder.dart';
 import 'package:tiny3d/render/glb_loader.dart';
-import 'package:tiny3d/render/mesh.dart';
 
 import '../models/level.dart';
-import '../state/landscape_store.dart';
+import '../state/classic_island_store.dart';
 import 'snake_geometry.dart';
 
 /// ============================================================================
@@ -59,29 +59,38 @@ class ArenaGeometry {
 /// Строит статический мир уровня: пол по форме поля, стены по контуру, декор
 /// препятствий, окружение за полем. Только визуал — игровой логики не касается.
 class ArenaBuilder {
-  ArenaBuilder(this.geo, this.level, {this.landscape});
+  ArenaBuilder(this.geo, this.level,
+      {this.classicIsland});
   final ArenaGeometry geo;
   final SnakeLevel? level;
 
-  /// Рельеф из Blender (tools/blender/build_landscape.py), уже загруженный
-  /// вызывающим. null — рисуем запасной примитивный рельеф.
-  final GlbParts? landscape;
+  /// Запечённая диорама парящего острова классики
+  /// (tools/blender/build_classic_island.py). null — запасной остров.
+  final List<GlbPart>? classicIsland;
 
   /// Собирает [World] со всей статической геометрией уровня.
   World build() {
     final b = SceneBuilder(halfExtent: math.max(geo.halfW, geo.halfD) + 8);
     // Ландшафт: палитра уровня либо классическая тёмно-бирюзовая.
     final lvl = level;
-    final floorA = lvl?.floorA ?? const Color(0xFF14343A);
-    final floorB = lvl?.floorB ?? const Color(0xFF1C4A4E);
-    final wallColor = lvl?.wall ?? const Color(0xFF2E6C74);
+    // Классика — мультяшный день на парящем острове: песочная шахматка и
+    // тёплые стены (те же, что прокси арены в build_classic_island.py).
+    final floorA = lvl?.floorA ?? const Color(0xFFD8B072);
+    final floorB = lvl?.floorB ?? const Color(0xFFEBCF95);
+    final wallColor = lvl?.wall ?? const Color(0xFFC98F5E);
     final accent = lvl?.accent ?? const Color(0xFF37E0C8);
 
     // Пол: по «комнатам» формы поля (или один прямоугольник целиком). Шахматка
     // каждой комнаты продолжает ГЛОБАЛЬНУЮ чётность клеток — швов не видно.
-    final rooms = (lvl?.rooms.isNotEmpty ?? false)
-        ? lvl!.rooms
-        : [(0, 0, geo.gw, geo.gh)];
+    // У классики с диорамой поле — её часть: поляна на острове, вписанная в
+    // луг, с естественной кромкой вместо стен (build_classic_island.py).
+    // Плита пола и коробки стен из кода рядом с ней выделялись бы.
+    final baked = lvl == null && classicIsland != null;
+    final rooms = baked
+        ? const <(int, int, int, int)>[]
+        : (lvl?.rooms.isNotEmpty ?? false)
+            ? lvl!.rooms
+            : [(0, 0, geo.gw, geo.gh)];
     for (final r in rooms) {
       final tex =
           checkerTexture(floorA, floorB, 256, r.$3, r.$4, (r.$1 + r.$2) & 1)
@@ -93,12 +102,13 @@ class ArenaBuilder {
           .texture(tex));
     }
 
+
     // Стены: автоматически по КОНТУРУ формы поля (работает для любых фигур —
     // Г-образных, крестов, коридоров). Смежные сегменты склеиваются в длинные.
-    _buildOutlineWalls(b, wallColor);
+    if (!baked) _buildOutlineWalls(b, wallColor);
 
     // Светящиеся «неоновые» уголки — только у классической прямоугольной арены.
-    if (lvl == null || lvl.rooms.isEmpty) {
+    if (!baked && (lvl == null || lvl.rooms.isEmpty)) {
       const wallH = 1.2;
       for (final sx in [-1, 1]) {
         for (final sz in [-1, 1]) {
@@ -131,6 +141,20 @@ class ArenaBuilder {
   /// Мир ВОКРУГ арены: огромная равнина чуть ниже пола (поле — плато на ней)
   /// и рассеянный тематический декор до границы тумана. Только визуал.
   void _buildSurround(SceneBuilder b, SnakeLevel? lvl) {
+    // Классика с пропсами — парящий остров над ночной бездной. Равнины-
+    // подложки нет вовсе: под островом должно быть видно небо, а не пол.
+    final island = classicIsland;
+    if (lvl == null && island != null) {
+      // Свет запечён в текстуры — движок его не досвечивает (unlit).
+      for (final part in island) {
+        final tex = part.texture;
+        if (tex == null) continue;
+        b.add(Object3D.fromTriangles(part.mesh.triangles).material(
+            Material.textured(tex,
+                unlit: true, doubleSided: classicIslandDoubleSided(part))));
+      }
+      return;
+    }
     final kind = lvl?.surround ?? LevelSurround.water;
     final base = lvl?.surroundColor ?? const Color(0xFF0F2E36);
     Color shade(Color c, double f) => Color.fromARGB(
@@ -144,34 +168,15 @@ class ArenaBuilder {
     // возвышается над ней плато. Размер с запасом за границу тумана.
     // Сплошная гладь, НЕ шахматка: клетки — язык игрового поля, и когда ими
     // размечен весь мир, поле перестаёт читаться (проверено и отклонено).
-    //
-    // С BLENDER-РЕЛЬЕФОМ РАВНИНА УХОДИТ ГЛУБОКО ВНИЗ. Рельеф (tools/blender/
-    // build_landscape.py) — сплошной хайтфилд 240×240, у которого высота
-    // нигде не опускается ниже нуля: его плоские участки И ЕСТЬ земля (у воды
-    // и льда это вообще почти вся карта — «море», из которого торчат острова).
-    // Значит видимая поверхность — рельеф, а равнина ему не нужна.
-    //
-    // Но и убирать её нельзя: она страхует от дыр там, где рельефа не хватило.
-    // Оставляем её ПОДЛОЖКОЙ на глубине: верх на −1.5 против нуля рельефа
-    // (в игре −0.48), зазор ровно 1.02 юнита. Прежние 0.02 давали 9 младших
-    // бит буфера глубины на 60 метрах и 4 на 90 — две разноцветные плоскости
-    // мерцали по всей дальней земле; 1.02 юнита это уже больше двух сотен.
-    final plainTop = landscape != null ? -1.5 : -0.5;
+    const plainTop = -0.5;
     final plain = Object3D.box(240, 0.5, 240).at(0, plainTop - 0.25, 0);
     b.add(kind == LevelSurround.lava
         ? plain.emissive(base) // лава светится сама
         : plain.color(base));
 
-    // Классика — намеренно пустая гладь: строгий «неон в ночи», рельеф ей
-    // чужой. Природа — только у уровней: настоящий Blender-рельеф, а при его
-    // отсутствии — запасные примитивные горы.
-    if (lvl != null) {
-      if (landscape != null) {
-        _addLandscapeMesh(b, landscape!);
-      } else {
-        _buildLandscape(b, lvl, shade);
-      }
-    }
+    // Рельеф из примитивов — у уровней (в игре их сейчас нет, механика и её
+    // проверки остались). Классика без диорамы — пустая гладь.
+    if (lvl != null) _buildLandscape(b, lvl, shade);
 
     // Рассеянный декор кольцом вокруг поля (детерминированный сид).
     final rnd = math.Random(555 + (lvl?.index ?? -1) * 77);
@@ -255,44 +260,6 @@ class ArenaBuilder {
               .color(const Color(0xFFDCEFF8)));
         case LevelSurround.water:
           break; // чистая гладь
-      }
-    }
-  }
-
-  /// Рельеф из Blender: части GLB режутся на чанки 4×4 по XZ — иначе весь
-  /// ландшафт был бы одним объектом и не отсекался бы фрустумом (10 тыс.
-  /// треугольников в каждом кадре, включая закамерные).
-  ///
-  /// Материалы: запечённые текстуры пояса; светящийся пояс (лава) манифест
-  /// помечает unlit — такой рисуем сплошным самосветом цвета текстуры.
-  void _addLandscapeMesh(SceneBuilder b, GlbParts land) {
-    // Якорь высоты — КОНСТАНТА, не bounds: рельеф построен от нулевой высоты,
-    // её и сажаем чуть выше равнины (−0.5). По bounds якорить нельзя: впадина
-    // в шуме сдвинула бы ВЕСЬ рельеф вверх и накрыла арену (было).
-    const lift = -0.48;
-
-    const chunks = 4;
-    final cellW = 2 * 122.0 / chunks; // рельеф ±120, с запасом
-    for (final part in land.parts) {
-      // Цвет пояса — из манифеста ландшафта (однотонный, без текстур).
-      final band = landscapeBands?[part.materialName];
-      final color = band?.color ?? const Color(0xFF4A5A50);
-      // Раскладываем треугольники по чанкам центроидом.
-      final buckets =
-          List.generate(chunks * chunks, (_) => <MeshTriangle>[]);
-      for (final tri in part.mesh.triangles) {
-        final cx =
-            (tri.a.position.x + tri.b.position.x + tri.c.position.x) / 3;
-        final cz =
-            (tri.a.position.z + tri.b.position.z + tri.c.position.z) / 3;
-        final ix = ((cx + 122.0) / cellW).floor().clamp(0, chunks - 1);
-        final iz = ((cz + 122.0) / cellW).floor().clamp(0, chunks - 1);
-        buckets[iz * chunks + ix].add(tri);
-      }
-      for (final bucket in buckets) {
-        if (bucket.isEmpty) continue;
-        final o = Object3D.fromTriangles(bucket).at(0, lift, 0);
-        b.add((band?.unlit ?? false) ? o.emissive(color) : o.color(color));
       }
     }
   }

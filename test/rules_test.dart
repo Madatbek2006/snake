@@ -6,6 +6,8 @@ import 'package:snake/game/snake_game.dart';
 import 'package:snake/models/cell.dart';
 import 'package:snake/models/level.dart';
 
+import 'level_fixtures.dart';
+
 /// ============================================================================
 /// ПРАВИЛА ИГРЫ
 /// ============================================================================

@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:snake/models/level.dart';
+import 'package:snake/models/snake_view.dart';
 import 'package:snake/state/settings_store.dart';
 
 /// ============================================================================
@@ -12,8 +12,8 @@ import 'package:snake/state/settings_store.dart';
 /// значение, которое НЕ УДАЛОСЬ прочитать, остаётся в памяти умолчанием — и
 /// первое же автосохранение записывает умолчание поверх сохранённого.
 ///
-/// То есть непрочитанный прогресс по уровням не «не показался», а СТЁРСЯ. Для
-/// игрока это потеря без объяснения и без способа вернуть.
+/// То есть непрочитанная настройка (размер поля, скин) не «не показалась», а
+/// СТЁРЛАСЬ. Для игрока это потеря без объяснения и без способа вернуть.
 ///
 /// Испорченное значение — не выдумка: тип ключа мог смениться между версиями
 /// игры. Ровно этого опасается и проверка размера поля в самом коде.
@@ -24,39 +24,39 @@ void main() {
     // СБРАСЫВАЕМ КЭШ ХРАНИЛИЩА. `SharedPreferences` держит созданный экземпляр
     // статически, и `setMockInitialValues` в уже начатом прогоне до него не
     // доезжает: тест читает значения ПРЕДЫДУЩЕГО. Поймано на живом примере —
-    // проверка испорченного прогресса проходила в одиночку и падала в общем
+    // проверка испорченного значения проходила в одиночку и падала в общем
     // прогоне, причём падала на ровном месте, а не по делу.
     SharedPreferences.resetStatic();
     disableAutosaveForTest();
     // Возвращаем состояние к умолчаниям: значения глобальные и текут между
     // тестами, а тест, зависящий от порядка, хуже отсутствующего.
-    gLevelProgress.value = 0;
     gSkinIndex.value = 0;
+    gView.value = SnakeView.thirdPerson;
     gClassicSize.value = 15;
     gTutorialSeen = false;
   });
 
   test('целые настройки читаются', () async {
     SharedPreferences.setMockInitialValues({
-      'levelProgress': 3,
+      'classicSize': 21,
       'skinIndex': 2,
     });
     await loadSettings();
-    expect(gLevelProgress.value, 3);
+    expect(gClassicSize.value, 21);
     expect(gSkinIndex.value, 2);
   });
 
   test('ИСПОРЧЕННОЕ поле не утаскивает за собой ОСТАЛЬНЫЕ', () async {
     // Главная проверка. Тип скина сменился на строку (как бывает между
-    // версиями), а прогресс по уровням цел — и обязан прочитаться.
+    // версиями), а размер поля цел — и обязан прочитаться.
     SharedPreferences.setMockInitialValues({
       'skinIndex': 'было целым, стало строкой',
-      'levelProgress': 7,
+      'classicSize': 21,
     });
     await loadSettings();
-    expect(gLevelProgress.value, 7,
-        reason: 'прогресс потерян из-за чужого испорченного поля — а значит '
-            'будет затёрт первым же автосохранением');
+    expect(gClassicSize.value, 21,
+        reason: 'размер поля потерян из-за чужого испорченного поля — а '
+            'значит будет затёрт первым же автосохранением');
   });
 
   test('нечисловой цвет не роняет чтение', () async {
@@ -66,53 +66,49 @@ void main() {
       'customHue': double.nan,
       'customSat': 0.5,
       'customVal': 0.5,
-      'levelProgress': 4,
+      'classicSize': 27,
     });
     await loadSettings();
-    expect(gLevelProgress.value, 4);
+    expect(gClassicSize.value, 27);
   });
 
   test('значения вне диапазона отвергаются, а не калечат состояние', () async {
     SharedPreferences.setMockInitialValues({
       'skinIndex': -5,
       'viewMode': 999,
-      'levelProgress': 100000,
     });
     await loadSettings();
     expect(gSkinIndex.value, 0, reason: 'отрицательный скин принят');
-    expect(gLevelProgress.value, lessThanOrEqualTo(kLevels.length),
-        reason: 'прогресс больше числа уровней');
+    expect(gView.value, SnakeView.thirdPerson,
+        reason: 'вид камеры за пределами списка принят');
   });
 
   test('пустое хранилище даёт умолчания без падения', () async {
     SharedPreferences.setMockInitialValues({});
     await loadSettings();
-    expect(gLevelProgress.value, 0);
+    expect(gClassicSize.value, 15);
     expect(gSkinIndex.value, 0);
   });
 
   group('дыры, которые нашёл мутационный прогон', () {
-    test('ПРОГРЕСС СОХРАНЯЕТСЯ, а не только читается', () {
-      // Весь этот файл написан ради прогресса по уровням — и проверял только
-      // ЧТЕНИЕ. Путь ЗАПИСИ не был покрыт ничем: строку `p.setInt(levelProgress…)`
-      // можно было удалить, и набор оставался зелёным. Для игрока это значит
-      // пройти десять уровней, закрыть игру и вернуться на первый.
+    test('НАСТРОЙКА СОХРАНЯЕТСЯ, а не только читается', () {
+      // Файл долго проверял только ЧТЕНИЕ. Путь ЗАПИСИ не был покрыт ничем:
+      // строку `p.setInt(...)` можно было удалить, и набор оставался зелёным.
+      // Для игрока это значит выбрать поле, закрыть игру и вернуться к
+      // прежнему.
       SharedPreferences.setMockInitialValues({});
       return loadSettings().then((_) async {
-        gLevelProgress.value = 7; // автосохранение идёт по слушателю
+        gClassicSize.value = 21; // автосохранение идёт по слушателю
         final p = await SharedPreferences.getInstance();
-        expect(p.getInt('levelProgress'), 7,
-            reason: 'прогресс не записан в хранилище');
+        expect(p.getInt('classicSize'), 21,
+            reason: 'размер поля не записан в хранилище');
       });
     });
 
-    test('ИСПОРЧЕН САМ ПРОГРЕСС — остальное всё равно читается', () {
-      // Мутационный прогон снял защиту `_read` именно с чтения ПРОГРЕССА — с
-      // того поля, ради которого написан весь файл, — и все проверки остались
-      // зелёными: они портят skinIndex и customHue, но никогда сам
-      // levelProgress. Всё чтение обёрнуто одним общим `catch`, поэтому бросок
-      // на прогрессе молча обрывает остаток: теряются размер поля классики и
-      // флаг обучалки.
+    test('ИСПОРЧЕН САМ РАЗМЕР ПОЛЯ — остальное всё равно читается', () {
+      // Мутационный прогон снимал защиту `_read` с чтения одного поля, и все
+      // проверки оставались зелёными: они портили соседние ключи, но никогда
+      // само поле. Без защиты бросок на нём молча обрывает остаток чтения.
       //
       // ЧТОБЫ ПРОВЕРКА СТАЛА ВОЗМОЖНОЙ, автосохранение отключается на время
       // теста. Без этого подмена хранилища не держалась: любое присваивание
@@ -122,18 +118,18 @@ void main() {
       disableAutosaveForTest();
       SharedPreferences.setMockInitialValues({
         'skinIndex': 2,
-        'levelProgress': 'было целым, стало строкой',
+        'classicSize': 'было целым, стало строкой',
         'tutorialSeen': true,
       });
       return loadSettings().then((_) {
         expect(gSkinIndex.value, 2,
-            reason: 'испорченный прогресс утащил за собой остальные настройки');
-        expect(gLevelProgress.value, 0);
-        // Свидетель — флаг обучалки: он читается ПОСЛЕ прогресса, значит по
-        // нему и видно, оборвался ли остаток чтения.
+            reason: 'испорченный размер поля утащил за собой остальные');
+        expect(gClassicSize.value, 15);
+        // Свидетель — флаг обучалки: он читается ПОСЛЕ размера поля, значит
+        // по нему и видно, оборвался ли остаток чтения.
         expect(gTutorialSeen, isTrue,
-            reason: 'настройка ПОСЛЕ прогресса не прочиталась — значит бросок '
-                'на прогрессе оборвал всё чтение');
+            reason: 'настройка ПОСЛЕ размера поля не прочиталась — значит '
+                'бросок на нём оборвал всё чтение');
       });
     });
 
@@ -151,8 +147,7 @@ void main() {
 
     test('обучалка на ПЕРВОМ запуске показывается', () {
       // Флаг «уже видел» при пустом хранилище обязан быть ложным. Перевернёшь
-      // умолчание — новый игрок никогда не узнает, как управлять. Прежняя
-      // проверка пустого хранилища смотрела только прогресс и скин.
+      // умолчание — новый игрок никогда не узнает, как управлять.
       SharedPreferences.setMockInitialValues({});
       return loadSettings().then((_) {
         expect(gTutorialSeen, isFalse,

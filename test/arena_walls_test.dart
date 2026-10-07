@@ -8,6 +8,8 @@ import 'package:tiny3d/math/aabb3d.dart';
 import 'package:snake/models/level.dart';
 import 'package:snake/models/snake_view.dart';
 
+import 'level_fixtures.dart';
+
 /// ============================================================================
 /// НАРИСОВАННАЯ СТЕНА СТОИТ ТАМ ЖЕ, ГДЕ УБИВАЕТ ГРАНИЦА
 /// ============================================================================
