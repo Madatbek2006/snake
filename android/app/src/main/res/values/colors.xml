@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Небо игры (lib/theme.dart: kSkyTop, kSkyMid, kSkyLow): экран запуска
+         в тех же цветах, что заставка Flutter, — без белой вспышки между ними. -->
+    <color name="sky_top">#2F8FF0</color>
+    <color name="sky_mid">#6CC0FF</color>
+    <color name="sky_low">#CDEBFF</color>
+</resources>

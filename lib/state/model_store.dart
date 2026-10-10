@@ -41,8 +41,15 @@ BlenderSceneManifest? gSnakeManifest;
 
 /// Загрузить три GLB робо-змеи + манифест в фоне. Идемпотентно; на ошибке
 /// молча оставляет [gSnakeModel] == null (игра рисует запасную трубу).
-Future<void> loadSnakeModel() async {
-  if (gSnakeModel != null) return;
+///
+/// Второй вызов посреди загрузки ждёт ту же загрузку: проверка
+/// `gSnakeModel != null` пропускала его, и модель читалась дважды.
+Future<void> loadSnakeModel() =>
+    gSnakeModel != null ? Future<void>.value() : (_modelLoad ??= _loadModel());
+
+Future<void>? _modelLoad;
+
+Future<void> _loadModel() async {
   try {
     try {
       // Поверх сгенерированного экспортом манифеста ложится АВТОРСКАЯ

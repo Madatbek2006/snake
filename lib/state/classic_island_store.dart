@@ -22,12 +22,17 @@ const _chunks = <(String, int)>[
   ('far', 512), // островки и облака
 ];
 
-final Map<int, List<GlbPart>?> _cache = {};
+/// В кэше — ОБЕЩАНИЕ загрузки, а не её результат: второй вызов, пришедший,
+/// пока первый ещё читает файлы (заставка и подгрузка по смене размера в
+/// настройках), ждёт ту же загрузку, а не запускает вторую такую же.
+final Map<int, Future<List<GlbPart>?>> _cache = {};
 
 /// Части диорамы для поля [cells]×[cells] (null — нет или не загрузилась:
 /// классика остаётся на запасном острове из пропсов).
-Future<List<GlbPart>?> loadClassicIsland(int cells) async {
-  if (_cache.containsKey(cells)) return _cache[cells];
+Future<List<GlbPart>?> loadClassicIsland(int cells) =>
+    _cache[cells] ??= _loadIsland(cells);
+
+Future<List<GlbPart>?> _loadIsland(int cells) async {
   try {
     final parts = <GlbPart>[];
     for (final (name, size) in _chunks) {
@@ -40,11 +45,10 @@ Future<List<GlbPart>?> loadClassicIsland(int cells) async {
         parts.add(p);
       }
     }
-    _cache[cells] = parts;
+    return parts;
   } catch (_) {
-    _cache[cells] = null;
+    return null;
   }
-  return _cache[cells];
 }
 
 /// Двусторонние куски: травинки в кромке и кайме — одна грань (пара граней

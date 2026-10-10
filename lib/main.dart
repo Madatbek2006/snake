@@ -1,10 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
+import 'package:tiny3d/ui/splash.dart';
 
 import 'app.dart';
 import 'state/audio_store.dart';
+import 'state/classic_island_store.dart';
 import 'state/model_store.dart';
 import 'state/platform_gpu.dart';
 import 'state/settings_store.dart';
+import 'state/sky_store.dart';
+import 'ui/splash_screen.dart';
 
 Future<void> main() async {
   // Бэкенд рендера выясняем ДО первого кадра и это ЕДИНСТВЕННОЕ, чего ждём:
@@ -12,16 +18,36 @@ Future<void> main() async {
   // поменять. Один вызов канала — доли миллисекунды.
   WidgetsFlutterBinding.ensureInitialized();
   await detectRenderBackend();
-  runApp(const SnakeApp());
-  // Загружаем сохранённые настройки В ФОНЕ — не блокируем первый кадр (иначе
-  // зависший плагин мог бы оставить чёрный экран). Когда prefs готовы, значения
-  // ValueNotifier обновятся и превью/игра подхватят их.
-  loadSettings();
-  // Модель робо-змеи (голова/сегмент/хвост из Blender) — грузим в фоне. Пока
-  // не готова, игра рисует запасную процедурную трубу.
-  loadSnakeModel();
-  // Создаём и ПРОГРЕВАЕМ аудио-плеер сразу на старте приложения (в фоне): к
-  // моменту первой партии плеер и сэмпл «хруста» уже готовы, поэтому первое
-  // поедание яблока не даёт фриза кадра. Плеер общий и живёт всё время работы.
-  warmUpAudio();
+  // Остров выбранного размера — заранее, как только размер поменяли в
+  // настройках: к «Играть» он уже прочитан, и партия открывается без загрузки.
+  gClassicSize.addListener(
+      () => unawaited(loadClassicIsland(gClassicSize.value)));
+  // ВСЯ ЗАГРУЗКА — НА ЗАСТАВКЕ, как в обычных играх. Раньше её делал первый
+  // экран: на месте живого окна в карту стояла полоса загрузки (замерено:
+  // 0.9 с на macOS, 1.9 с на эмуляторе, и ещё кадр заливки острова). Заставка
+  // грузит, прогревает видеокарту и открывает главный экран, когда его остров
+  // уже нарисован (см. Tiny3dSplash).
+  runApp(Tiny3dSplash(
+    // На Impeller-OpenGLES игра рисует процессором — прогревать нечего.
+    warmUpGpu: !gForceCpuRender,
+    // Логотипу дать прочитаться, а не мелькнуть.
+    minDuration: const Duration(milliseconds: 900),
+    tasks: [
+      // Остров — того размера, что сохранён в настройках: поэтому после них.
+      // Хранилище настроек однажды уже висело — ждать его дольше секунд
+      // нельзя, с дефолтами игра живёт.
+      SplashTask('Остров', () async {
+        await loadSettings().timeout(const Duration(seconds: 3),
+            onTimeout: () {});
+        await loadClassicIsland(gClassicSize.value);
+      }, weight: 3),
+      SplashTask('Небо', loadSky),
+      // Модель робо-змеи (голова/сегменты/хвост из Blender).
+      SplashTask('Змейка', loadSnakeModel, weight: 2),
+      // Плеер и сэмпл «хруста»: иначе первое яблоко давало фриз кадра.
+      SplashTask('Звук', warmUpAudio, weight: 0.5),
+    ],
+    builder: (context, p) => SnakeSplash(progress: p),
+    child: const SnakeApp(),
+  ));
 }

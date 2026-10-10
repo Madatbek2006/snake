@@ -597,3 +597,63 @@ class CounterPill extends StatelessWidget {
     );
   }
 }
+
+/// Логотип: «SNAKE» крупно, с обводкой, и зелёный значок «3D», чуть
+/// наклонённый. Главная и заставка рисуют один и тот же — заставка перетекает
+/// в главный экран, а не сменяется другой картинкой.
+class GameTitle extends StatelessWidget {
+  const GameTitle({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final k = context.ui.s;
+    // Ужимается под ширину колонки (в альбоме меню — узкая правая колонка).
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'SNAKE',
+            style: gameText(
+              64 * k,
+              letterSpacing: 3,
+              color: const Color(0xFFFFF4C7),
+            ),
+          ),
+          SizedBox(width: 6 * k),
+          Transform.rotate(
+            angle: 0.12,
+            child: Container(
+              margin: const EdgeInsets.only(top: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFF184510),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              padding: const EdgeInsets.all(3),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(9),
+                  gradient: const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xFFA6EE64), Color(0xFF52BE31)],
+                  ),
+                  border: const Border(
+                    bottom: BorderSide(color: Color(0xFF358A1F), width: 4),
+                  ),
+                ),
+                child: Text(
+                  '3D',
+                  style: gameText(26 * k, outline: const Color(0xFF184510)),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
