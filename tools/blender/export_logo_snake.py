@@ -57,6 +57,84 @@ EYE_WHITE = rgb(226, 232, 235)
 EYE_PUPIL = rgb(8, 12, 14)
 
 
+# ── Мультяшный материал тела (классика — мультяшный остров) ─────────────────
+# Глянец и острые грани делали змейку «стеклянной» рядом с мягким островом.
+# Теперь тело матовое, с объёмом в самом цвете: светлое брюхо, сочные бока,
+# светлая спинка и тёмные пятна по спине. Запекается в текстуру (DIFFUSE),
+# а игра перекрашивает её в выбранную расцветку, СОХРАНЯЯ яркость, — брюхо
+# и пятна остаются при любом цвете (см. _tinted в snake_game.dart).
+TOON_BACK = 0x5CD266
+TOON_SIDE = 0x2E9E48
+TOON_BELLY = 0xE4F2A8
+TOON_SPOTS = 0x2B8C45   # мягче: тёмные мелкие читались дырочками
+
+
+def _hex(h):
+    return rgb((h >> 16) & 0xFF, (h >> 8) & 0xFF, h & 0xFF)
+
+
+def make_toon_body(name):
+    m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    N, L = nt.nodes, nt.links
+    b = N["Principled BSDF"]
+    b.inputs["Roughness"].default_value = 0.9
+    b.inputs["Metallic"].default_value = 0.0
+    tc = N.new("ShaderNodeTexCoord")
+    sep = N.new("ShaderNodeSeparateXYZ")
+    L.new(tc.outputs["Generated"], sep.inputs[0])
+    ramp = N.new("ShaderNodeValToRGB")
+    cr = ramp.color_ramp
+    cr.elements[0].position = 0.0
+    cr.elements[0].color = _hex(TOON_BELLY)
+    cr.elements[1].position = 1.0
+    cr.elements[1].color = _hex(TOON_BACK)
+    cr.elements.new(0.30).color = _hex(TOON_BELLY)
+    cr.elements.new(0.42).color = _hex(TOON_SIDE)
+    L.new(sep.outputs["Z"], ramp.inputs[0])
+    # пятна — только по спинке
+    vor = N.new("ShaderNodeTexVoronoi")
+    vor.inputs["Scale"].default_value = 2.1  # крупнее и реже
+    L.new(tc.outputs["Object"], vor.inputs["Vector"])
+    sp = N.new("ShaderNodeMapRange")
+    L.new(vor.outputs["Distance"], sp.inputs["Value"])
+    sp.inputs["From Min"].default_value = 0.24
+    sp.inputs["From Max"].default_value = 0.31
+    sp.inputs["To Min"].default_value = 1.0
+    sp.inputs["To Max"].default_value = 0.0
+    top = N.new("ShaderNodeMapRange")
+    L.new(sep.outputs["Z"], top.inputs["Value"])
+    top.inputs["From Min"].default_value = 0.62
+    top.inputs["From Max"].default_value = 0.75
+    mul = N.new("ShaderNodeMath")
+    mul.operation = "MULTIPLY"
+    L.new(sp.outputs[0], mul.inputs[0])
+    L.new(top.outputs[0], mul.inputs[1])
+    mix = N.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    L.new(mul.outputs[0], mix.inputs["Factor"])
+    L.new(ramp.outputs[0], mix.inputs[6])
+    mix.inputs[7].default_value = _hex(TOON_SPOTS)
+    L.new(mix.outputs[2], b.inputs["Base Color"])
+    return m
+
+
+def soften(obj, width=0.06):
+    """Скруглить рёбра фаской (форма та же) и сгладить затенение: острые
+    грани с бликом и давали «стекло»."""
+    md = obj.modifiers.new("soft", "BEVEL")
+    md.width = width
+    # Один сегмент: скос + сглаженное затенение дают мягкое ребро, а три
+    # сегмента раздували звено с ~100 до 816 треугольников — в длинной змейке
+    # до 130 звеньев это ~100 тыс. на одну змейку.
+    md.segments = 1
+    md.limit_method = "ANGLE"
+    md.angle_limit = math.radians(35)
+    for p in obj.data.polygons:
+        p.use_smooth = True
+
+
 def make_mat(name, color, rough=0.55):
     m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     m.use_nodes = True
@@ -268,7 +346,7 @@ def center_bounds(obj):
 
 
 def build_parts():
-    green = make_mat("SnakeGreen", GREEN)
+    green = make_toon_body("SnakeGreen")
     white = make_mat("EyeWhite", EYE_WHITE, rough=0.30)
     black = make_mat("EyePupil", EYE_PUPIL, rough=0.35)
 
@@ -307,6 +385,7 @@ def build_parts():
 
     for o in parts.values():
         center_bounds(o)
+        soften(o)
     for n, o in parts.items():
         lo, hi = bounds(o)
         print(f"[part] {n}: size=({hi.x-lo.x:.3f},{hi.y-lo.y:.3f},"
@@ -509,7 +588,7 @@ def main():
     ]
     exec(open(ENGINE_PARSER, encoding="utf-8").read(), globals())
     print(json.dumps(export_units(units, MODELS_DIR, MANIFEST,  # noqa: F821
-                                  tex_size=256)))
+                                  tex_size=512)))
 
 
 main()
