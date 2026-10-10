@@ -38,10 +38,11 @@ class ModelViewerGame extends Engine3D {
           sunDirection: Vector3(-0.4, -1.0, -0.35),
           renderBackend: RenderBackend.gpu, // web/старые → тихий откат на CPU
           textureFilter: TextureFilter.bilinear,
-          backgroundTop: const Color(0xFF152A40),
-          backgroundBottom: const Color(0xFF0A1622),
-          backgroundGlow: 0.25,
-          backgroundVignette: 0.3,
+          // Небо классики — витрина в тон интерфейсу и карте.
+          backgroundTop: const Color(0xFF2F8FF0),
+          backgroundBottom: const Color(0xFFCDEBFF),
+          backgroundGlow: 0.2,
+          backgroundVignette: 0.15,
           fogStart: 0, // без тумана — модель всегда чёткая
           fogEnd: 0,
           rasterThreads: 0,
@@ -50,7 +51,9 @@ class ModelViewerGame extends Engine3D {
   // ── Орбитальная камера ──────────────────────────────────────────────────────
   double _yaw = 0.7; // азимут (рад)
   double _pitch = 0.35; // высота (рад), клампится
-  double _dist = 9.0; // дистанция до центра модели
+  // Дистанция до центра модели: с запасом под узкий экран телефона — на
+  // 9.0 цепочка в портрете выходила за края.
+  double _dist = 14.0;
   final Vector3 _center = Vector3(0, 0.4, 0);
 
   /// Повернуть орбиту (в радианах): [dYaw] — вокруг вертикали, [dPitch] — выше/ниже.
@@ -162,5 +165,10 @@ class ModelViewerGame extends Engine3D {
       _center.z + _dist * cp * math.cos(_yaw),
     );
     camera3d.freeLookAt.setFrom(_center);
+
+    // Кадр строит и рисует сам движок в своём update: без этого вызова
+    // просмотрщик готовил модель и камеру, но не нарисовал ни одного кадра —
+    // страница «Превью» оставалась пустой.
+    super.update(dt);
   }
 }

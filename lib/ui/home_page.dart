@@ -2,148 +2,125 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../models/snake_view.dart';
 import '../state/settings_store.dart';
 import '../theme.dart';
-import 'live_snake_preview.dart';
 import 'game_page.dart';
+import 'live_snake_preview.dart';
 import 'model_preview_page.dart';
+import 'responsive.dart';
 import 'settings_page.dart';
+import 'widgets.dart';
 
-/// Главный экран: неоновая «арена» — сеточный пол в перспективе, светящийся
-/// заголовок, живая змейка и крупная кнопка игры.
+/// Главный экран: небо классики, заголовок «как в игре», окно в саму карту —
+/// парящий остров вживую, по поляне ползёт змейка, — и крупная кнопка игры.
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final ui = context.ui;
+    final k = ui.s;
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFF0B1D33), Color(0xFF0A1622), Color(0xFF071019)],
-            stops: [0.0, 0.55, 1.0],
-          ),
-        ),
-        child: Stack(
-          children: [
-            // Неоновый сеточный «пол» уходит в перспективу (фон, не ловит тапы).
-            const Positioned.fill(
-              child: IgnorePointer(
-                child: CustomPaint(painter: _GridFloorPainter()),
-              ),
-            ),
-            SafeArea(
-              child: Center(
+      body: SkyBackdrop(
+        seed: 3,
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, c) {
+              // Альбом/широкий экран: окно в карту слева, меню справа — карта
+              // крупно, кнопки под рукой. Портрет: колонка.
+              if (ui.twoColumns) {
+                final mapW = math.min(c.maxWidth * 0.56, 760.0 * k);
+                final mapH = math.min(c.maxHeight - 40, mapW * 0.62);
+                return Center(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 24 * k),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _MapWindow(width: mapW, height: mapH),
+                        SizedBox(width: 32 * k),
+                        Flexible(
+                          child: SingleChildScrollView(
+                            child: _Menu(compact: ui.short),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }
+              final mapW = math.min(c.maxWidth - 40, 560.0 * k);
+              return Center(
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 24, vertical: 20),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 16 * k,
+                  ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      // ── Заголовок с неоновым свечением ────────────────────
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'SNAKE',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 56,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 8,
-                              shadows: [
-                                Shadow(color: Color(0x8837E0C8), blurRadius: 24),
-                                Shadow(color: Color(0x4437E0C8), blurRadius: 60),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Container(
-                            margin: const EdgeInsets.only(top: 10),
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: kAccent,
-                              borderRadius: BorderRadius.circular(8),
-                              boxShadow: const [
-                                BoxShadow(
-                                    color: Color(0x6637E0C8), blurRadius: 18),
-                              ],
-                            ),
-                            child: const Text(
-                              '3D',
-                              style: TextStyle(
-                                color: Color(0xFF06222A),
-                                fontSize: 18,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 4,
-                              ),
-                            ),
-                          ),
-                        ],
+                      const _Title(),
+                      SizedBox(height: 4 * k),
+                      const _Subtitle(),
+                      SizedBox(height: 18 * k),
+                      // ── Окно в карту: настоящий движок, тот же остров ───────
+                      _MapWindow(
+                        width: mapW,
+                        height: math.min(c.maxHeight * 0.36, mapW * 0.6),
                       ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        'от 1-го и 3-го лица',
-                        style: TextStyle(
-                            color: Color(0xFF7F9BB0),
-                            fontSize: 13,
-                            letterSpacing: 0.5),
-                      ),
-                      const SizedBox(height: 26),
-
-                      // ── Живая змейка (настоящий движок) ───────────────────
-                      AnimatedBuilder(
-                        animation:
-                            Listenable.merge([gSkinIndex, gCustomHsv]),
-                        builder: (context, _) => LiveSnakePreview(
-                          skin: currentSkin(),
-                          width: math.min(
-                              360, MediaQuery.of(context).size.width - 48),
-                          height: 150,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-
-                      const SizedBox(height: 16),
-
-                      // ── Кнопки ────────────────────────────────────────────
-                      _PlayButton(
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => const GamePage()),
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _SmallButton(
-                            icon: Icons.tune_rounded,
-                            label: 'Настройки',
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                  builder: (_) => const SettingsPage()),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          _SmallButton(
-                            icon: Icons.view_in_ar_rounded,
-                            label: 'Превью',
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                  builder: (_) => const ModelPreviewPage()),
-                            ),
-                          ),
-                        ],
-                      ),
+                      SizedBox(height: 22 * k),
+                      const _Buttons(),
                     ],
                   ),
                 ),
-              ),
-            ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Правая колонка широкого экрана: заголовок и кнопки.
+class _Menu extends StatelessWidget {
+  const _Menu({required this.compact});
+
+  /// Низкий экран (телефон в альбоме) — без подзаголовка и плотнее.
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final k = context.ui.s;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const _Title(),
+        if (!compact) ...[SizedBox(height: 4 * k), const _Subtitle()],
+        SizedBox(height: (compact ? 12 : 26) * k),
+        const _Buttons(),
+      ],
+    );
+  }
+}
+
+class _Subtitle extends StatelessWidget {
+  const _Subtitle();
+
+  @override
+  Widget build(BuildContext context) {
+    // Одной строкой: в узкой колонке меню перенос оставлял «лица» сиротой —
+    // лучше чуть мельче.
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(
+        'парящий остров  ·  от 1-го и 3-го лица',
+        maxLines: 1,
+        softWrap: false,
+        style: rubik(14 * context.ui.s, weight: 700).copyWith(
+          shadows: const [
+            Shadow(color: Color(0x662B1A0E), offset: Offset(0, 1.5)),
           ],
         ),
       ),
@@ -151,146 +128,162 @@ class HomePage extends StatelessWidget {
   }
 }
 
-/// Неоновый сеточный пол в перспективе (нижняя треть экрана): линии сходятся к
-/// «горизонту», ближе к низу — ярче. Дёшево: статичный CustomPaint без анимации.
-class _GridFloorPainter extends CustomPainter {
-  const _GridFloorPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final horizonY = size.height * 0.62;
-    final vpX = size.width / 2; // точка схода
-    final paint = Paint()..strokeWidth = 1;
-
-    // «Лучи» из точки схода вниз.
-    const rays = 13;
-    for (var i = 0; i < rays; i++) {
-      final t = i / (rays - 1); // 0..1
-      final xBottom = size.width * (t * 2.2 - 0.6); // веер шире экрана
-      final a = (1 - (t - 0.5).abs() * 2) * 0.10 + 0.03;
-      paint.color = kAccent.withValues(alpha: a);
-      canvas.drawLine(
-          Offset(vpX, horizonY), Offset(xBottom, size.height), paint);
-    }
-
-    // Горизонтальные линии: геометрическое сгущение к горизонту.
-    const rows = 9;
-    for (var i = 1; i <= rows; i++) {
-      final f = i / rows;
-      final y = horizonY + (size.height - horizonY) * f * f;
-      final a = 0.03 + f * 0.10;
-      paint.color = kAccent.withValues(alpha: a);
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
-    }
-
-    // Мягкое свечение у горизонта.
-    final glow = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [kAccent.withValues(alpha: 0.10), Colors.transparent],
-      ).createShader(
-          Rect.fromLTWH(0, horizonY, size.width, size.height * 0.2));
-    canvas.drawRect(
-        Rect.fromLTWH(0, horizonY, size.width, size.height * 0.2), glow);
-  }
-
-  @override
-  bool shouldRepaint(covariant _GridFloorPainter oldDelegate) => false;
-}
-
-/// Главная кнопка «Играть»: градиент + неоновая тень.
-class _PlayButton extends StatelessWidget {
-  const _PlayButton({required this.onTap});
-  final VoidCallback onTap;
+/// «Играть» крупно и пара синих кнопок под ней.
+class _Buttons extends StatelessWidget {
+  const _Buttons();
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: 280,
-      height: 62,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          gradient: const LinearGradient(
-            colors: [Color(0xFF37E0C8), Color(0xFF2BB8F0)],
+    final k = context.ui.s;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: ChunkyButton(
+            label: 'ИГРАТЬ',
+            icon: Icons.play_arrow_rounded,
+            tone: Tone.gold,
+            width: 280 * k,
+            height: 72 * k,
+            fontSize: 30 * k,
+            onTap: () => Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => const GamePage())),
           ),
-          boxShadow: const [
-            BoxShadow(color: Color(0x5537E0C8), blurRadius: 26, spreadRadius: 1),
-          ],
         ),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(18),
-            onTap: onTap,
-            child: const Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.play_arrow_rounded,
-                    color: Color(0xFF06222A), size: 32),
-                SizedBox(width: 8),
-                Text(
-                  'ИГРАТЬ',
-                  style: TextStyle(
-                    color: Color(0xFF06222A),
-                    fontSize: 21,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 3,
+        SizedBox(height: 14 * k),
+        // Ужимается под доступную ширину, а не вылезает за край.
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ChunkyButton(
+                label: 'Настройки',
+                icon: Icons.tune_rounded,
+                tone: Tone.blue,
+                width: 176 * k,
+                height: 54 * k,
+                fontSize: 16 * k,
+                onTap: () => Navigator.of(
+                  context,
+                ).push(MaterialPageRoute(builder: (_) => const SettingsPage())),
+              ),
+              SizedBox(width: 12 * k),
+              ChunkyButton(
+                label: 'Превью',
+                icon: Icons.view_in_ar_rounded,
+                tone: Tone.blue,
+                width: 146 * k,
+                height: 54 * k,
+                fontSize: 16 * k,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const ModelPreviewPage()),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// «SNAKE» крупно, с обводкой, и зелёный значок «3D», чуть наклонённый.
+class _Title extends StatelessWidget {
+  const _Title();
+
+  @override
+  Widget build(BuildContext context) {
+    final k = context.ui.s;
+    // Ужимается под ширину колонки (в альбоме меню — узкая правая колонка).
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'SNAKE',
+            style: gameText(
+              64 * k,
+              letterSpacing: 3,
+              color: const Color(0xFFFFF4C7),
+            ),
+          ),
+          SizedBox(width: 6 * k),
+          Transform.rotate(
+            angle: 0.12,
+            child: Container(
+              margin: const EdgeInsets.only(top: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFF184510),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              padding: const EdgeInsets.all(3),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(9),
+                  gradient: const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xFFA6EE64), Color(0xFF52BE31)],
+                  ),
+                  border: const Border(
+                    bottom: BorderSide(color: Color(0xFF358A1F), width: 4),
                   ),
                 ),
-              ],
+                child: Text(
+                  '3D',
+                  style: gameText(26 * k, outline: const Color(0xFF184510)),
+                ),
+              ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }
 }
 
-/// Вторичная кнопка (Настройки/Превью): стеклянная панель с иконкой.
-class _SmallButton extends StatelessWidget {
-  const _SmallButton({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
+/// Окно в карту классики: живой демо-режим игры с ареной (тот же остров,
+/// что в партии) в рамке из дерева и тёмной обводки.
+class _MapWindow extends StatelessWidget {
+  const _MapWindow({required this.width, required this.height});
+  final double width, height;
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: 134,
-      height: 52,
-      child: Material(
-        color: const Color(0x660C1E2A),
-        borderRadius: BorderRadius.circular(14),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: onTap,
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: kPanelBorder, width: 1.2),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, color: kAccent, size: 20),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(label,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
-                      )),
-                ),
-              ],
-            ),
+    return Container(
+      decoration: BoxDecoration(
+        color: kOutline,
+        borderRadius: BorderRadius.circular(26),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x55000000),
+            blurRadius: 20,
+            offset: Offset(0, 10),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.all(3),
+      child: Container(
+        decoration: BoxDecoration(
+          color: kPanelEdge,
+          borderRadius: BorderRadius.circular(23),
+        ),
+        padding: const EdgeInsets.fromLTRB(6, 6, 6, 9),
+        child: AnimatedBuilder(
+          animation: Listenable.merge([gSkinIndex, gCustomHsv]),
+          builder: (context, _) => LiveSnakePreview(
+            skin: currentSkin(),
+            width: width - 18,
+            height: height,
+            borderRadius: 18,
+            view: SnakeView.thirdPerson,
+            arena: true,
           ),
         ),
       ),

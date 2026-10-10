@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:tiny3d/engine/engine_view.dart';
 
@@ -6,6 +7,7 @@ import '../models/snake_view.dart';
 import '../state/settings_store.dart';
 import '../theme.dart';
 import 'control_tutorial.dart';
+import 'responsive.dart';
 import 'widgets.dart';
 
 class GamePage extends StatefulWidget {
@@ -53,6 +55,7 @@ class _GamePageState extends State<GamePage> {
 
   @override
   Widget build(BuildContext context) {
+    final k = context.ui.s;
     return Scaffold(
       backgroundColor: kBg,
       body: Stack(
@@ -73,15 +76,16 @@ class _GamePageState extends State<GamePage> {
             child: Align(
               alignment: Alignment.topLeft,
               child: Padding(
-                padding: const EdgeInsets.all(14),
+                padding: EdgeInsets.all(14 * k),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    _IconBtn(
+                    ChunkyIconButton(
                       icon: Icons.home_rounded,
                       onTap: () => Navigator.of(context).maybePop(),
+                      size: 50 * k,
                     ),
-                    const SizedBox(width: 8),
+                    SizedBox(width: 10 * k),
                     _ScorePanel(game: _game),
                   ],
                 ),
@@ -95,28 +99,40 @@ class _GamePageState extends State<GamePage> {
             child: Align(
               alignment: Alignment.topRight,
               child: Padding(
-                padding: const EdgeInsets.all(14),
+                padding: EdgeInsets.all(14 * k),
                 child: ValueListenableBuilder<bool>(
                   valueListenable: _game.pausedListenable,
-                  builder: (context, p, _) => _IconBtn(
-                    icon: p ? Icons.play_arrow : Icons.pause,
+                  builder: (context, p, _) => ChunkyIconButton(
+                    icon: p ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                    tone: Tone.gold,
                     onTap: _game.togglePause,
+                    size: 50 * k,
                   ),
                 ),
               ),
             ),
           ),
 
-          // Подсказка по управлению (снизу).
-          SafeArea(
-            child: Align(
-              alignment: Alignment.bottomCenter,
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: _HintBar(),
-              ),
+          // Подсказка по управлению (снизу). Под диалогами и обучалкой её
+          // нет: на низком экране она выглядывала из-под их кнопок.
+          if (!_showTutorial)
+            ListenableBuilder(
+              listenable: Listenable.merge(
+                  [_game.pausedListenable, _game.gameOver, _game.won]),
+              builder: (context, _) => _game.pausedListenable.value ||
+                      _game.gameOver.value ||
+                      _game.won.value
+                  ? const SizedBox()
+                  : SafeArea(
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: Padding(
+                          padding: EdgeInsets.only(bottom: 12 * k),
+                          child: _HintBar(),
+                        ),
+                      ),
+                    ),
             ),
-          ),
 
           // Пауза: диалог с продолжением, рестартом, меню и выбором вида.
           ValueListenableBuilder<bool>(
@@ -153,98 +169,68 @@ class _ScorePanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      decoration: BoxDecoration(
-        color: kPanel,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: kPanelBorder),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.circle, color: Color(0xFF57D96B), size: 14),
-          const SizedBox(width: 8),
-          ValueListenableBuilder<int>(
-            valueListenable: game.score,
-            builder: (context, s, _) => Text(
-              '$s',
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 26,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ValueListenableBuilder<int>(
+          valueListenable: game.score,
+          builder: (context, s, _) => CounterPill(
+            icon: Icons.eco_rounded, // яблоко с листиком
+            iconColor: const Color(0xFFE8463C),
+            value: '$s',
           ),
-          const SizedBox(width: 16),
-          const Text(
-            'рекорд',
-            style: TextStyle(color: Color(0xFF7F9BB0), fontSize: 12),
-          ),
-          const SizedBox(width: 6),
-          ValueListenableBuilder<int>(
-            valueListenable: game.best,
-            builder: (context, b, _) => Text(
-              '$b',
-              style: const TextStyle(
-                color: Color(0xFFB6FF6A),
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _IconBtn extends StatelessWidget {
-  const _IconBtn({required this.icon, required this.onTap});
-  final IconData icon;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 44,
-        height: 44,
-        decoration: BoxDecoration(
-          color: kPanel,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: kPanelBorder),
         ),
-        child: Icon(icon, color: kAccent, size: 22),
-      ),
+        SizedBox(width: 8 * context.ui.s),
+        ValueListenableBuilder<int>(
+          valueListenable: game.best,
+          builder: (context, b, _) => CounterPill(
+            icon: Icons.emoji_events_rounded, // рекорд
+            iconColor: const Color(0xFFFFB524),
+            value: '$b',
+          ),
+        ),
+      ],
     );
   }
 }
 
-/// Обучалка управлению (первый запуск): экран делится на две половины,
-/// анимированная рука поочерёдно «тапает» слева и справа, показывая, что
-/// нажатие по левой половине поворачивает влево, по правой — вправо.
+bool get _desktop => switch (defaultTargetPlatform) {
+      TargetPlatform.macOS ||
+      TargetPlatform.windows ||
+      TargetPlatform.linux =>
+        true,
+      _ => false,
+    };
+
+/// Подсказка по управлению внизу — кремовая плашка.
 class _HintBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
+    final k = context.ui.s;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+      padding: EdgeInsets.symmetric(horizontal: 16 * k, vertical: 8 * k),
       decoration: BoxDecoration(
-        color: const Color(0xB00A1622),
-        borderRadius: BorderRadius.circular(12),
+        color: const Color(0xE6FFF7E6),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: kOutline, width: 2),
       ),
-      child: const Text(
-        'Тап слева/справа — поворот    ·    ←/→ · A/D    ·    '
-        'V — вид    ·    P — пауза',
-        style: TextStyle(color: Color(0xFFCADCE8), fontSize: 12.5),
+      child: Text(
+        // Клавиши — только там, где есть клавиатура; на телефоне строка не
+        // переносилась бы на две ради ненужного.
+        _desktop
+            ? 'Тап или ←/→ — поворот   ·   V — вид   ·   P — пауза'
+            : 'Тап слева / справа — поворот',
+        style: rubik(12.5 * k, weight: 700, color: kInk),
       ),
     );
   }
 }
 
-/// Диалог паузы: затемнение (тапы в игру не проходят; тап по фону —
-/// продолжить), выбор вида камеры и кнопки Продолжить / Заново / Меню.
+/// Затемнение под диалогом: тапы в игру не проходят.
+const Color _kScrim = Color(0x8C0B2A4A);
+
+/// Диалог паузы: затемнение (тап по фону — продолжить), выбор вида камеры и
+/// кнопки Меню / Заново / Продолжить.
 class PausePanel extends StatelessWidget {
   const PausePanel({super.key, required this.game});
   final SnakeGame game;
@@ -257,104 +243,116 @@ class PausePanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final ui = context.ui;
+    final k = ui.s;
+    final views = ValueListenableBuilder<SnakeView>(
+      valueListenable: game.view,
+      builder: (context, v, _) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final o in _kViews)
+            Padding(
+              padding: EdgeInsets.only(bottom: 8 * k),
+              child: ChoiceTile(
+                icon: o.$2,
+                label: o.$3,
+                selected: v == o.$1,
+                onTap: () => game.setView(o.$1),
+              ),
+            ),
+        ],
+      ),
+    );
+    final buttons = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ChunkyButton(
+          label: 'Продолжить',
+          icon: Icons.play_arrow_rounded,
+          tone: Tone.gold,
+          height: 58 * k,
+          onTap: game.togglePause,
+        ),
+        SizedBox(height: 10 * k),
+        Row(
+          children: [
+            Expanded(
+              child: ChunkyButton(
+                label: 'Меню',
+                icon: Icons.home_rounded,
+                tone: Tone.blue,
+                height: 50 * k,
+                onTap: () => Navigator.of(context).maybePop(),
+              ),
+            ),
+            SizedBox(width: 10 * k),
+            Expanded(
+              child: ChunkyButton(
+                label: 'Заново',
+                icon: Icons.refresh_rounded,
+                tone: Tone.green,
+                height: 50 * k,
+                onTap: game.restart, // _resetGame снимает паузу сам
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+    final label = Text('Вид камеры',
+        textAlign: TextAlign.center,
+        style: rubik(14 * k, weight: 800, color: kInkMuted));
     return Positioned.fill(
       // Барьер: гасит тапы-повороты; тап мимо панели — продолжить игру.
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: game.togglePause,
         child: Container(
-          color: const Color(0x990A1622),
+          color: _kScrim,
           alignment: Alignment.center,
-          // Тапы ПО панели не должны закрывать диалог.
-          child: GestureDetector(
-            onTap: () {},
-            child: Container(
-              margin: const EdgeInsets.all(24),
-              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
-              decoration: BoxDecoration(
-                color: const Color(0xF20C1E2A),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: const Color(0x5537E0C8)),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x66000000),
-                    blurRadius: 30,
-                    spreadRadius: 4,
-                  ),
-                ],
-              ),
-              // Прокрутка, а не жёсткая колонка: в ЛАНДШАФТЕ экрана по высоте
-              // всего ~410 логических точек, а панели нужно ~420 — Flutter
-              // рисовал жёлто-чёрную полосу «BOTTOM OVERFLOWED BY 11 PIXELS».
-              // Со скроллом панель занимает столько, сколько есть, и при
-              // нехватке прокручивается вместо обрезки.
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text(
-                      'ПАУЗА',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 26,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 4,
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    const Text(
-                      'Вид камеры',
-                      style: TextStyle(color: Color(0xFF9FB6C6), fontSize: 13),
-                    ),
-                    const SizedBox(height: 10),
-                    // Выбор вида: применяется сразу (камера прилипает к режиму).
-                    ValueListenableBuilder<SnakeView>(
-                      valueListenable: game.view,
-                      builder: (context, v, _) => Column(
-                        mainAxisSize: MainAxisSize.min,
+          // Прокрутка, а не жёсткая колонка: на низком экране панель
+          // занимает столько, сколько есть, и при нехватке прокручивается.
+          child: SingleChildScrollView(
+            padding: EdgeInsets.all(20 * k),
+            // Тапы ПО панели не должны закрывать диалог.
+            child: GestureDetector(
+              onTap: () {},
+              // Низкий экран (телефон в альбоме): виды и кнопки рядом —
+              // в столбик панель не влезала бы по высоте.
+              child: ui.short
+                  ? CartoonPanel(
+                      title: 'ПАУЗА',
+                      width: 620,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
-                          for (final o in _kViews)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: _ViewOption(
-                                icon: o.$2,
-                                label: o.$3,
-                                selected: v == o.$1,
-                                onTap: () => game.setView(o.$1),
-                              ),
+                          Expanded(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [label, SizedBox(height: 8 * k), views],
                             ),
+                          ),
+                          SizedBox(width: 16 * k),
+                          Expanded(child: buttons),
+                        ],
+                      ),
+                    )
+                  : CartoonPanel(
+                      title: 'ПАУЗА',
+                      width: 340,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          label,
+                          SizedBox(height: 10 * k),
+                          views,
+                          SizedBox(height: 10 * k),
+                          buttons,
                         ],
                       ),
                     ),
-                    const SizedBox(height: 14),
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 10,
-                      alignment: WrapAlignment.center,
-                      children: [
-                        PanelButton(
-                          icon: Icons.home_rounded,
-                          label: 'Меню',
-                          primary: false,
-                          onTap: () => Navigator.of(context).maybePop(),
-                        ),
-                        PanelButton(
-                          icon: Icons.refresh,
-                          label: 'Заново',
-                          primary: false,
-                          onTap: game.restart, // _resetGame снимает паузу сам
-                        ),
-                        PanelButton(
-                          icon: Icons.play_arrow_rounded,
-                          label: 'Продолжить',
-                          primary: true,
-                          onTap: game.togglePause,
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
             ),
           ),
         ),
@@ -363,57 +361,71 @@ class PausePanel extends StatelessWidget {
   }
 }
 
-/// Строка выбора вида камеры в диалоге паузы (radio-стиль, как в настройках).
-class _ViewOption extends StatelessWidget {
-  const _ViewOption({
-    required this.icon,
-    required this.label,
-    required this.selected,
-    required this.onTap,
+/// Итог партии: счёт крупно и две кнопки. Общий для проигрыша и победы.
+class _ResultPanel extends StatelessWidget {
+  const _ResultPanel({
+    required this.game,
+    required this.title,
+    required this.ribbon,
+    required this.message,
+    required this.again,
   });
-  final IconData icon;
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
+  final SnakeGame game;
+  final String title;
+  final Tone ribbon;
+  final String message;
+  final String again;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 240,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: selected ? const Color(0x2237E0C8) : kPanel,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: selected ? kAccent : kPanelBorder,
-            width: selected ? 2 : 1,
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              icon,
-              color: selected ? kAccent : const Color(0xFF7F9BB0),
-              size: 20,
+    final k = context.ui.s;
+    return CartoonPanel(
+      title: title,
+      ribbon: ribbon,
+      width: 330,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(message,
+              textAlign: TextAlign.center,
+              style: rubik(15 * k, weight: 700, color: kInkMuted)),
+          SizedBox(height: 6 * k),
+          ValueListenableBuilder<int>(
+            valueListenable: game.score,
+            builder: (context, s, _) => Text(
+              'Счёт: $s',
+              textAlign: TextAlign.center,
+              style: gameText(34 * k, color: const Color(0xFFFFE27A)),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                label,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: selected ? Colors.white : const Color(0xFFCADCE8),
-                  fontSize: 15,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          ),
+          SizedBox(height: 14 * k),
+          Row(
+            children: [
+              Expanded(
+                child: ChunkyButton(
+                  label: 'Меню',
+                  icon: Icons.home_rounded,
+                  tone: Tone.blue,
+                  height: 54 * k,
+                  fontSize: 17 * k,
+                  onTap: () => Navigator.of(context).maybePop(),
                 ),
               ),
-            ),
-            if (selected)
-              const Icon(Icons.check_rounded, color: kAccent, size: 18),
-          ],
-        ),
+              SizedBox(width: 10 * k),
+              Expanded(
+                child: ChunkyButton(
+                  label: again,
+                  icon: Icons.refresh_rounded,
+                  tone: Tone.gold,
+                  height: 54 * k,
+                  fontSize: 17 * k,
+                  onTap: game.restart,
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -429,61 +441,15 @@ class _GameOverPanel extends StatelessWidget {
     // за ней), и центрированная панель закрывала бы место удара — игрок должен
     // ВИДЕТЬ, обо что ударился.
     return Align(
-      alignment: const Alignment(0, 0.62),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 34, vertical: 28),
-        decoration: BoxDecoration(
-          color: const Color(0xE60C1E2A),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: const Color(0x55F0463C)),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x66000000),
-              blurRadius: 30,
-              spreadRadius: 4,
-            ),
-          ],
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'ИГРА ОКОНЧЕНА',
-              style: TextStyle(
-                color: Color(0xFFF0463C),
-                fontSize: 26,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 2,
-              ),
-            ),
-            const SizedBox(height: 12),
-            ValueListenableBuilder<int>(
-              valueListenable: game.score,
-              builder: (context, s, _) => Text(
-                'Счёт: $s',
-                style: const TextStyle(color: Colors.white, fontSize: 18),
-              ),
-            ),
-            const SizedBox(height: 20),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                PanelButton(
-                  icon: Icons.home_rounded,
-                  label: 'Меню',
-                  primary: false,
-                  onTap: () => Navigator.of(context).maybePop(),
-                ),
-                const SizedBox(width: 12),
-                PanelButton(
-                  icon: Icons.refresh,
-                  label: 'Заново',
-                  primary: true,
-                  onTap: game.restart,
-                ),
-              ],
-            ),
-          ],
+      alignment: const Alignment(0, 0.75),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: _ResultPanel(
+          game: game,
+          title: 'ИГРА ОКОНЧЕНА',
+          ribbon: Tone.red,
+          message: 'Змейка врезалась!',
+          again: 'Заново',
         ),
       ),
     );
@@ -496,59 +462,17 @@ class _WinPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 34, vertical: 28),
-        decoration: BoxDecoration(
-          color: const Color(0xE60C1E2A),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: const Color(0x77B6FF6A)),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x66000000),
-              blurRadius: 30,
-              spreadRadius: 4,
-            ),
-          ],
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'ПОБЕДА!',
-              style: TextStyle(
-                color: Color(0xFFB6FF6A),
-                fontSize: 26,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 3,
-              ),
-            ),
-            const SizedBox(height: 10),
-            const Text(
-              'Ты заполнил всё поле!',
-              style: TextStyle(color: Colors.white, fontSize: 16),
-            ),
-            const SizedBox(height: 20),
-            Wrap(
-              spacing: 12,
-              runSpacing: 10,
-              alignment: WrapAlignment.center,
-              children: [
-                PanelButton(
-                  icon: Icons.home_rounded,
-                  label: 'Меню',
-                  primary: false,
-                  onTap: () => Navigator.of(context).maybePop(),
-                ),
-                PanelButton(
-                  icon: Icons.refresh,
-                  label: 'Ещё раз',
-                  primary: true,
-                  onTap: game.restart,
-                ),
-              ],
-            ),
-          ],
+    return Container(
+      color: _kScrim,
+      alignment: Alignment.center,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: _ResultPanel(
+          game: game,
+          title: 'ПОБЕДА!',
+          ribbon: Tone.gold,
+          message: 'Ты заполнил всё поле!',
+          again: 'Ещё раз',
         ),
       ),
     );

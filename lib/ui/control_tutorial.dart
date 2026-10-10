@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
+import 'responsive.dart';
 import 'widgets.dart';
 
 class ControlTutorial extends StatefulWidget {
@@ -28,9 +29,11 @@ class _ControlTutorialState extends State<ControlTutorial>
 
   @override
   Widget build(BuildContext context) {
+    final ui = context.ui;
+    final k = ui.s;
     return Positioned.fill(
       child: Container(
-        color: const Color(0xE6060E18),
+        color: const Color(0xCC0B2A4A),
         child: SafeArea(
           child: AnimatedBuilder(
             animation: _c,
@@ -77,21 +80,21 @@ class _ControlTutorialState extends State<ControlTutorial>
                       // Разделитель по центру.
                       Align(
                         alignment: Alignment.center,
-                        child: Container(width: 1.5, color: const Color(0x2237E0C8)),
+                        child: Container(width: 3, color: const Color(0x66FFFFFF)),
                       ),
 
                       // Волна-«тап» под рукой.
                       Positioned(
-                        left: handX - 45,
-                        top: handY - 45,
+                        left: handX - 45 * k,
+                        top: handY - 45 * k,
                         child: Opacity(
                           opacity: (press * 0.7).clamp(0.0, 1.0),
                           child: Container(
-                            width: 90,
-                            height: 90,
+                            width: 90 * k,
+                            height: 90 * k,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              border: Border.all(color: kAccent, width: 3),
+                              border: Border.all(color: Colors.white, width: 4),
                             ),
                           ),
                         ),
@@ -99,42 +102,41 @@ class _ControlTutorialState extends State<ControlTutorial>
 
                       // Рука-указатель.
                       Positioned(
-                        left: handX - 26,
-                        top: handY - 10,
+                        left: handX - 26 * k,
+                        top: handY - 10 * k,
                         child: Transform.scale(
                           scale: 1.0 - press * 0.12,
-                          child: const Icon(Icons.touch_app_rounded,
-                              color: Colors.white, size: 64),
+                          child: Icon(Icons.touch_app_rounded,
+                              color: Colors.white,
+                              size: 64 * k,
+                              shadows: const [
+                                Shadow(color: kOutline, offset: Offset(2, 0)),
+                                Shadow(color: kOutline, offset: Offset(-2, 0)),
+                                Shadow(color: kOutline, offset: Offset(0, 2)),
+                                Shadow(color: kOutline, offset: Offset(0, -2)),
+                                Shadow(color: kOutline, offset: Offset(0, 5)),
+                              ]),
                         ),
                       ),
 
                       // Заголовок и пояснение сверху.
-                      const Align(
-                        alignment: Alignment(0, -0.62),
+                      Align(
+                        // Низкий экран: панель выше, чтобы не наезжала на
+                        // стрелки половин.
+                        alignment: Alignment(0, ui.short ? -0.92 : -0.66),
                         child: Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 28),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text('УПРАВЛЕНИЕ',
-                                  style: TextStyle(
-                                    color: kAccent,
-                                    fontSize: 24,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 3,
-                                  )),
-                              SizedBox(height: 12),
-                              Text(
-                                'Нажимай на левую половину экрана —\n'
-                                'змейка повернёт влево.\n'
-                                'На правую — повернёт вправо.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 16,
-                                    height: 1.45),
-                              ),
-                            ],
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: CartoonPanel(
+                            title: 'УПРАВЛЕНИЕ',
+                            width: 360,
+                            child: Text(
+                              'Нажимай на левую половину экрана — '
+                              'змейка повернёт влево. '
+                              'На правую — повернёт вправо.',
+                              textAlign: TextAlign.center,
+                              style: rubik(16 * k,
+                                  weight: 700, color: kInk, height: 1.35),
+                            ),
                           ),
                         ),
                       ),
@@ -142,10 +144,12 @@ class _ControlTutorialState extends State<ControlTutorial>
                       // Кнопка «Понятно, играть!».
                       Align(
                         alignment: const Alignment(0, 0.88),
-                        child: PanelButton(
+                        child: ChunkyButton(
                           icon: Icons.check_rounded,
                           label: 'Понятно, играть!',
-                          primary: true,
+                          tone: Tone.gold,
+                          width: 300 * k,
+                          height: 62 * k,
                           onTap: widget.onDismiss,
                         ),
                       ),
@@ -178,25 +182,37 @@ class _TutorialHalf extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final k = context.ui.s;
     return Container(
       decoration: BoxDecoration(
-        color: kAccent.withValues(alpha: 0.05 + activity * 0.14),
+        color: Colors.white.withValues(alpha: 0.04 + activity * 0.16),
       ),
       child: Align(
         alignment: alignEnd ? const Alignment(0.4, -0.1) : const Alignment(-0.4, -0.1),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon,
-                color: active ? kAccent : const Color(0x6637E0C8), size: 68),
-            const SizedBox(height: 6),
-            Text(label,
-                style: TextStyle(
-                  color: active ? Colors.white : const Color(0x88FFFFFF),
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 2,
-                )),
+            Opacity(
+              opacity: active ? 1 : 0.45,
+              child: Container(
+                width: 92 * k,
+                height: 92 * k,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFF3F92F2),
+                  border: Border.all(color: const Color(0xFF10306A), width: 4),
+                  boxShadow: const [
+                    BoxShadow(color: Color(0xFF2763BC), offset: Offset(0, 5)),
+                  ],
+                ),
+                child: Icon(icon, color: Colors.white, size: 56 * k),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Opacity(
+              opacity: active ? 1 : 0.5,
+              child: Text(label, style: gameText(22 * k)),
+            ),
           ],
         ),
       ),

@@ -11,13 +11,15 @@ class SnakeApp extends StatelessWidget {
     return MaterialApp(
       title: 'Snake 3D',
       debugShowCheckedModeBanner: false,
+      // Мультяшный день карты классики: светлая схема, шрифт Rubik.
       theme: ThemeData(
-        brightness: Brightness.dark,
+        brightness: Brightness.light,
         scaffoldBackgroundColor: kBg,
+        fontFamily: 'Rubik',
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(
-          seedColor: kAccent,
-          brightness: Brightness.dark,
+          seedColor: kSkyTop,
+          brightness: Brightness.light,
         ),
       ),
       home: const HomePage(),

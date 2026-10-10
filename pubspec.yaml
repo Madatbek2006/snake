@@ -81,6 +81,13 @@ flutter:
     - assets/sky/
     - assets/logo.jpg
 
+  # Rubik (OFL, github.com/google/fonts) — переменный по жирности; интерфейс
+  # берёт Black-начертание для заголовков и кнопок. Лицензия: assets/fonts/.
+  fonts:
+    - family: Rubik
+      fonts:
+        - asset: assets/fonts/Rubik.ttf
+
   # To add assets to your application, add an assets section, like this:
   # assets:
   #   - images/a_dot_burr.jpeg

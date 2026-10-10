@@ -1,51 +1,597 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
+import 'responsive.dart';
 
-/// Общие мелкие виджеты интерфейса, переиспользуемые несколькими экранами.
+/// ============================================================================
+/// НАБОР ВИДЖЕТОВ ИНТЕРФЕЙСА — мультяшный, как карта классики
+/// ============================================================================
+/// Объёмные кнопки с бортиком снизу (нажатие их «вдавливает»), пергаментные
+/// панели с лентой-заголовком, небо с облаками. Все экраны собраны из них —
+/// одна манера на всё приложение.
 
-class PanelButton extends StatelessWidget {
-  const PanelButton({
+/// Цвет кнопки по смыслу.
+enum Tone {
+  /// Главное действие экрана: «Играть», «Продолжить».
+  gold,
+
+  /// Навигация и второстепенное: «Меню», «Настройки».
+  blue,
+
+  /// Подтверждение/выбор: «Заново», «Понятно».
+  green,
+
+  /// Опасное/проигрыш.
+  red,
+}
+
+class _ToneColors {
+  const _ToneColors(this.top, this.bottom, this.lip, this.edge);
+  final Color top, bottom, lip, edge;
+}
+
+const _tones = {
+  Tone.gold: _ToneColors(
+      Color(0xFFFFE27A), Color(0xFFFFB524), Color(0xFFD9821A), Color(0xFF6B3A0E)),
+  Tone.blue: _ToneColors(
+      Color(0xFF8ED2FF), Color(0xFF3F92F2), Color(0xFF2763BC), Color(0xFF10306A)),
+  Tone.green: _ToneColors(
+      Color(0xFFA6EE64), Color(0xFF52BE31), Color(0xFF358A1F), Color(0xFF184510)),
+  Tone.red: _ToneColors(
+      Color(0xFFFF9A86), Color(0xFFF0503E), Color(0xFFB32F22), Color(0xFF5A140E)),
+};
+
+/// Объёмная кнопка: градиент, блик сверху, толстая обводка и бортик снизу.
+/// Нажатие опускает лицо кнопки на бортик — «вдавливается».
+class ChunkyButton extends StatefulWidget {
+  const ChunkyButton({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.icon,
+    this.tone = Tone.gold,
+    this.height = 56,
+    this.width,
+    this.fontSize,
+  });
+  final String label;
+  final IconData? icon;
+  final VoidCallback onTap;
+  final Tone tone;
+  final double height;
+  final double? width;
+  final double? fontSize;
+
+  @override
+  State<ChunkyButton> createState() => _ChunkyButtonState();
+}
+
+class _ChunkyButtonState extends State<ChunkyButton> {
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _tones[widget.tone]!;
+    final fs = widget.fontSize ?? widget.height * 0.36;
+    final lip = widget.height * 0.11;
+    final r = widget.height * 0.32;
+    return Semantics(
+      button: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _down = true),
+        onTapCancel: () => setState(() => _down = false),
+        onTapUp: (_) => setState(() => _down = false),
+        onTap: widget.onTap,
+        child: SizedBox(
+          width: widget.width,
+          height: widget.height,
+          child: Container(
+            decoration: BoxDecoration(
+              color: c.edge,
+              borderRadius: BorderRadius.circular(r + 3),
+              boxShadow: const [
+                BoxShadow(color: Color(0x40000000), blurRadius: 6, offset: Offset(0, 4)),
+              ],
+            ),
+            padding: const EdgeInsets.all(3),
+            child: Container(
+              decoration: BoxDecoration(
+                color: c.lip,
+                borderRadius: BorderRadius.circular(r),
+              ),
+              child: AnimatedPadding(
+                duration: const Duration(milliseconds: 70),
+                padding: EdgeInsets.only(
+                    top: _down ? lip * 0.8 : 0, bottom: _down ? 0 : lip),
+                child: Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(r),
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [c.top, c.bottom],
+                    ),
+                  ),
+                  child: Stack(
+                    children: [
+                      // Блик — светлая полоса по верхней трети.
+                      Positioned(
+                        left: r * 0.5,
+                        right: r * 0.5,
+                        top: 3,
+                        height: widget.height * 0.2,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: const Color(0x55FFFFFF),
+                            borderRadius: BorderRadius.circular(r),
+                          ),
+                        ),
+                      ),
+                      if (widget.label.isEmpty && widget.icon != null)
+                        // Круглая кнопка: одна иконка ровно по центру, без
+                        // боковых полей (иначе иконка не влезала и резалась).
+                        Center(
+                          child: _OutlinedIcon(widget.icon!,
+                              size: fs * 1.25, outline: c.edge),
+                        )
+                      else
+                      Center(
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(horizontal: r * 0.5),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (widget.icon != null) ...[
+                                _OutlinedIcon(widget.icon!,
+                                    size: fs * 1.25, outline: c.edge),
+                                if (widget.label.isNotEmpty)
+                                  SizedBox(width: fs * 0.35),
+                              ],
+                              if (widget.label.isNotEmpty)
+                                Flexible(
+                                  child: Text(
+                                    widget.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.fade,
+                                    softWrap: false,
+                                    style: gameText(fs, outline: c.edge),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Круглая объёмная кнопка с иконкой (HUD: домой, пауза, назад).
+class ChunkyIconButton extends StatelessWidget {
+  const ChunkyIconButton({
     super.key,
     required this.icon,
-    required this.label,
-    required this.primary,
     required this.onTap,
+    this.tone = Tone.blue,
+    this.size = 54,
   });
   final IconData icon;
+  final VoidCallback onTap;
+  final Tone tone;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => ChunkyButton(
+        label: '',
+        icon: icon,
+        onTap: onTap,
+        tone: tone,
+        height: size,
+        width: size,
+        fontSize: size * 0.38,
+      );
+}
+
+/// Иконка с тёмной обводкой — в пару к надписям [gameText].
+class _OutlinedIcon extends StatelessWidget {
+  const _OutlinedIcon(this.icon, {required this.size, required this.outline});
+  final IconData icon;
+  final double size;
+  final Color outline;
+
+  @override
+  Widget build(BuildContext context) {
+    final w = (size / 12).clamp(1.2, 3.0);
+    return Icon(icon, size: size, color: Colors.white, shadows: [
+      for (var i = 0; i < 8; i++)
+        Shadow(
+            color: outline,
+            offset: Offset(math.cos(i * math.pi / 4) * w,
+                math.sin(i * math.pi / 4) * w)),
+      Shadow(color: outline, offset: Offset(0, w * 2)),
+    ]);
+  }
+}
+
+/// Пергаментная панель в деревянной рамке; [title] — лента-заголовок сверху.
+class CartoonPanel extends StatelessWidget {
+  const CartoonPanel({
+    super.key,
+    required this.child,
+    this.title,
+    this.ribbon = Tone.blue,
+    this.padding = const EdgeInsets.fromLTRB(18, 18, 18, 18),
+    this.width,
+  });
+  final Widget child;
+  final String? title;
+  final Tone ribbon;
+  final EdgeInsets padding;
+  final double? width;
+
+  @override
+  Widget build(BuildContext context) {
+    final k = context.ui.s;
+    final pad = padding * k;
+    final panel = Container(
+      width: width == null ? null : width! * k,
+      decoration: BoxDecoration(
+        color: kOutline,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: const [
+          BoxShadow(color: Color(0x55000000), blurRadius: 18, offset: Offset(0, 8)),
+        ],
+      ),
+      padding: const EdgeInsets.all(3),
+      child: Container(
+        decoration: BoxDecoration(
+          color: kPanelEdge,
+          borderRadius: BorderRadius.circular(21),
+        ),
+        padding: const EdgeInsets.fromLTRB(5, 5, 5, 8),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(17),
+            gradient: const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [kCream, kCreamDark],
+            ),
+          ),
+          padding: title == null ? pad : pad.copyWith(top: pad.top + 22 * k),
+          child: child,
+        ),
+      ),
+    );
+    if (title == null) return panel;
+    return Stack(
+      clipBehavior: Clip.none,
+      alignment: Alignment.topCenter,
+      children: [
+        Padding(padding: EdgeInsets.only(top: 24 * k), child: panel),
+        Ribbon(text: title!, tone: ribbon),
+      ],
+    );
+  }
+}
+
+/// Лента-заголовок: объёмная плашка с надписью (вешается на панель).
+class Ribbon extends StatelessWidget {
+  const Ribbon({super.key, required this.text, this.tone = Tone.blue});
+  final String text;
+  final Tone tone;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _tones[tone]!;
+    final k = context.ui.s;
+    return Container(
+      decoration: BoxDecoration(
+        color: c.edge,
+        borderRadius: BorderRadius.circular(16 * k),
+      ),
+      padding: const EdgeInsets.all(3),
+      child: Container(
+        padding: EdgeInsets.fromLTRB(26 * k, 6 * k, 26 * k, 10 * k),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(13 * k),
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [c.top, c.bottom],
+          ),
+          border: Border(bottom: BorderSide(color: c.lip, width: 4)),
+        ),
+        child: Text(text, style: gameText(24 * k, outline: c.edge)),
+      ),
+    );
+  }
+}
+
+/// Плитка выбора на пергаменте (вид камеры, размер поля): выбранная —
+/// зелёная с галочкой, остальные — светлые.
+class ChoiceTile extends StatelessWidget {
+  const ChoiceTile({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.icon,
+    this.caption,
+  });
   final String label;
-  final bool primary;
+  final String? caption;
+  final IconData? icon;
+  final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: primary ? kAccent : Colors.transparent,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: primary ? null : Border.all(color: kPanelBorder),
+    final k = context.ui.s;
+    final edge = selected ? const Color(0xFF184510) : const Color(0xFFC9A877);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        padding: EdgeInsets.fromLTRB(12 * k, 10 * k, 12 * k, 12 * k),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16 * k),
+          border: Border.all(color: edge, width: selected ? 3 : 2),
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: selected
+                ? const [Color(0xFFB5F27A), Color(0xFF6FCB45)]
+                : const [Color(0xFFFFFCF3), Color(0xFFF5E8CC)],
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
+          boxShadow: [
+            BoxShadow(
+                color: selected ? const Color(0xFF358A1F) : const Color(0xFFD9C29A),
+                offset: const Offset(0, 3)),
+          ],
+        ),
+        child: Row(
+          children: [
+            if (icon != null) ...[
               Icon(icon,
-                  size: 18,
-                  color: primary ? const Color(0xFF06222A) : Colors.white),
-              const SizedBox(width: 8),
-              Text(label,
-                  style: TextStyle(
-                    color: primary ? const Color(0xFF06222A) : Colors.white,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                  )),
+                  size: 26 * k,
+                  color: selected ? Colors.white : kInkMuted,
+                  shadows: selected
+                      ? const [Shadow(color: Color(0xFF184510), offset: Offset(0, 2))]
+                      : null),
+              SizedBox(width: 10 * k),
+            ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Узкая плитка — подпись ужимается, а не обрезается
+                  // многоточием («Обычн…»).
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(label,
+                        maxLines: 1,
+                        style: selected
+                            ? gameText(17 * k,
+                                outline: const Color(0xFF184510))
+                            : rubik(17 * k, weight: 800, color: kInk)),
+                  ),
+                  if (caption != null)
+                    Text(caption!,
+                        style: rubik(12.5 * k,
+                            weight: 600,
+                            color: selected ? const Color(0xFF1F5A14) : kInkMuted)),
+                ],
+              ),
+            ),
+            if (selected)
+              Icon(Icons.check_circle_rounded,
+                  color: Colors.white,
+                  size: 24 * k,
+                  shadows: [Shadow(color: Color(0xFF184510), offset: Offset(0, 2))]),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Небо классики: градиент как у панорамы карты и пухлые облака.
+class SkyBackdrop extends StatelessWidget {
+  const SkyBackdrop({super.key, this.child, this.seed = 7});
+  final Widget? child;
+  final int seed;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [kSkyTop, kSkyMid, kSkyLow],
+          stops: [0.0, 0.55, 1.0],
+        ),
+      ),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(child: CustomPaint(painter: _CloudsPainter(seed))),
+          ),
+          ?child,
+        ],
+      ),
+    );
+  }
+}
+
+/// Пухлые облака: группы кругов с голубоватым низом (как облака карты).
+class _CloudsPainter extends CustomPainter {
+  const _CloudsPainter(this.seed);
+  final int seed;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rnd = math.Random(seed);
+    final n = 6 + (size.width / 260).round();
+    for (var k = 0; k < n; k++) {
+      final cx = rnd.nextDouble() * size.width;
+      final cy = size.height * (0.06 + rnd.nextDouble() * 0.85);
+      final s = (28 + rnd.nextDouble() * 40) * (0.6 + cy / size.height * 0.6);
+      final alpha = 0.55 + rnd.nextDouble() * 0.4;
+      final puffs = <(Offset, double)>[
+        for (var i = 0; i < 5; i++)
+          (
+            Offset(cx + (i - 2) * s * 0.62 + rnd.nextDouble() * s * 0.2,
+                cy - (i == 1 || i == 2 || i == 3 ? s * 0.32 : 0) * (0.6 + rnd.nextDouble() * 0.6)),
+            s * (i == 2 ? 0.75 : 0.5 + rnd.nextDouble() * 0.15),
+          ),
+      ];
+      final shade = Paint()
+        ..color = const Color(0xFFBFD3F5).withValues(alpha: alpha);
+      final body = Paint()..color = Colors.white.withValues(alpha: alpha);
+      for (final (o, r) in puffs) {
+        canvas.drawCircle(o + Offset(0, r * 0.18), r, shade);
+      }
+      for (final (o, r) in puffs) {
+        canvas.drawCircle(o, r * 0.94, body);
+      }
+      // плоское основание облака
+      canvas.drawRRect(
+          RRect.fromRectAndRadius(
+              Rect.fromLTRB(puffs.first.$1.dx, cy - s * 0.1, puffs.last.$1.dx, cy + s * 0.45),
+              Radius.circular(s * 0.4)),
+          body);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CloudsPainter old) => old.seed != seed;
+}
+
+/// Экран-страница: небо, кнопка «назад» и лента-заголовок.
+class CartoonPage extends StatelessWidget {
+  const CartoonPage({
+    super.key,
+    required this.title,
+    required this.child,
+    this.seed = 11,
+  });
+  final String title;
+  final Widget child;
+  final int seed;
+
+  @override
+  Widget build(BuildContext context) {
+    final k = context.ui.s;
+    return Scaffold(
+      body: SkyBackdrop(
+        seed: seed,
+        child: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+                child: Row(
+                  children: [
+                    ChunkyIconButton(
+                      icon: Icons.arrow_back_rounded,
+                      onTap: () => Navigator.of(context).maybePop(),
+                      size: 50 * k,
+                    ),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        // Длинный заголовок ужимается, а не наползает на
+                        // кнопку «назад».
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(title, style: gameText(28 * k)),
+                        ),
+                      ),
+                    ),
+                    SizedBox(width: 50 * k),
+                  ],
+                ),
+              ),
+              Expanded(child: child),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Плашка-счётчик (HUD, рекорд): кремовая «таблетка» с иконкой.
+class CounterPill extends StatelessWidget {
+  const CounterPill({
+    super.key,
+    required this.icon,
+    required this.iconColor,
+    required this.value,
+    this.label,
+  });
+  final IconData icon;
+  final Color iconColor;
+  final String value;
+  final String? label;
+
+  @override
+  Widget build(BuildContext context) {
+    final k = context.ui.s;
+    return Container(
+      decoration: BoxDecoration(
+        color: kOutline,
+        borderRadius: BorderRadius.circular(30 * k),
+        boxShadow: const [
+          BoxShadow(color: Color(0x40000000), blurRadius: 6, offset: Offset(0, 3)),
+        ],
+      ),
+      padding: const EdgeInsets.all(3),
+      child: Container(
+        padding: EdgeInsets.fromLTRB(4 * k, 3 * k, 12 * k, 4 * k),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(27),
+          gradient: const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [kCream, kCreamDark],
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 30 * k,
+              height: 30 * k,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: iconColor,
+                border: Border.all(color: kOutline, width: 2.5),
+              ),
+              child: Icon(icon, color: Colors.white, size: 17 * k),
+            ),
+            SizedBox(width: 7 * k),
+            if (label != null) ...[
+              Text(label!, style: rubik(13 * k, weight: 700, color: kInkMuted)),
+              const SizedBox(width: 6),
+            ],
+            Text(value, style: rubik(21 * k, weight: 900, color: kInk)),
+          ],
         ),
       ),
     );

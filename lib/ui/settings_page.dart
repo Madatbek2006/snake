@@ -7,85 +7,17 @@ import '../models/snake_view.dart';
 import '../state/settings_store.dart';
 import '../theme.dart';
 import 'live_snake_preview.dart';
+import 'responsive.dart';
+import 'widgets.dart';
 
-const List<(SnakeView, String)> _kViewOptions = [
-  (SnakeView.thirdPerson, 'От 3-го лица'),
-  (SnakeView.firstPerson, 'От 1-го лица'),
-  (SnakeView.topDown, 'Сверху (2.5D)'),
+const List<(SnakeView, IconData, String)> _kViewOptions = [
+  (SnakeView.thirdPerson, Icons.videocam_rounded, 'От 3-го лица'),
+  (SnakeView.firstPerson, Icons.visibility_rounded, 'От 1-го лица'),
+  (SnakeView.topDown, Icons.grid_view_rounded, 'Сверху (2.5D)'),
 ];
 
-/// Подпись-заголовок раздела настроек.
-class _SectionHeader extends StatelessWidget {
-  const _SectionHeader(this.text);
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(left: 4, bottom: 12),
-        child: Text(text,
-            style: const TextStyle(
-              color: Color(0xFF9FB6C6),
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 1,
-            )),
-      );
-}
-
-/// Простая кнопка выбора вида камеры (без рендера) — radio + подпись.
-class _ViewButton extends StatelessWidget {
-  const _ViewButton({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: selected ? const Color(0x2237E0C8) : kPanel,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: selected ? kAccent : kPanelBorder,
-              width: selected ? 2 : 1,
-            ),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                selected
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_off,
-                color: selected ? kAccent : const Color(0xFF44586A),
-                size: 22,
-              ),
-              const SizedBox(width: 14),
-              Text(label,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  )),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Квадрат-расцветка в сетке: градиент тела + точка-голова (или иконка для
-/// «своего цвета»); выбранный обведён акцентом с галочкой.
+/// Квадрат-расцветка: градиент тела и точка-голова (или иконка «своего
+/// цвета») в толстой обводке; выбранный — в золотой рамке с галочкой.
 class _ColorSquare extends StatelessWidget {
   const _ColorSquare({
     required this.skin,
@@ -100,39 +32,50 @@ class _ColorSquare extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const size = 62.0;
+    const size = 60.0;
     return GestureDetector(
       onTap: onTap,
-      child: Container(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
         width: size,
         height: size,
+        padding: EdgeInsets.all(selected ? 4 : 3),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [skin.bodyLight, skin.bodyDark],
-          ),
-          border: Border.all(
-            color: selected ? kAccent : const Color(0x33FFFFFF),
-            width: selected ? 3 : 1.5,
-          ),
-          boxShadow: selected
-              ? const [BoxShadow(color: Color(0x6637E0C8), blurRadius: 8)]
-              : null,
+          color: selected ? const Color(0xFFFFB524) : kOutline,
+          borderRadius: BorderRadius.circular(18),
+          boxShadow: [
+            BoxShadow(
+                color: selected ? const Color(0xFFD9821A) : const Color(0x55000000),
+                offset: const Offset(0, 3)),
+          ],
         ),
-        child: Center(
-          child: icon != null
-              ? Icon(icon, color: Colors.white, size: 24)
-              : (selected
-                  ? const Icon(Icons.check_rounded,
-                      color: Colors.white, size: 26)
-                  : Container(
-                      width: 16,
-                      height: 16,
-                      decoration: BoxDecoration(
-                          shape: BoxShape.circle, color: skin.head),
-                    )),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: selected ? Border.all(color: kOutline, width: 2) : null,
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [skin.bodyLight, skin.bodyDark],
+            ),
+          ),
+          child: Center(
+            child: icon != null
+                ? Icon(icon, color: Colors.white, size: 24,
+                    shadows: const [Shadow(color: kOutline, offset: Offset(0, 2))])
+                : (selected
+                    ? const Icon(Icons.check_rounded, color: Colors.white, size: 28,
+                        shadows: [Shadow(color: kOutline, offset: Offset(0, 2))])
+                    : Container(
+                        width: 16,
+                        height: 16,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: skin.head,
+                          border: Border.all(color: kOutline, width: 2),
+                        ),
+                      )),
+          ),
         ),
       ),
     );
@@ -144,105 +87,169 @@ class SettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Настройки'),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-      ),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-          children: [
-            const _SectionHeader('Вид камеры'),
-            // Простые кнопки-переключатели ракурса.
-            ValueListenableBuilder<SnakeView>(
-              valueListenable: gView,
-              builder: (context, v, _) => Column(
-                children: [
-                  for (final o in _kViewOptions)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: _ViewButton(
-                        label: o.$2,
-                        selected: v == o.$1,
-                        onTap: () => gView.value = o.$1,
-                      ),
+    final ui = context.ui;
+    final k = ui.s;
+    final w = ui.w;
+    // Широкий экран (планшет, альбом): вид и поле слева, цвет справа —
+    // всё видно сразу, без прокрутки через весь экран.
+    final wide = w >= 860;
+    final camera =
+        CartoonPanel(
+          title: 'Вид камеры',
+          child: ValueListenableBuilder<SnakeView>(
+            valueListenable: gView,
+            builder: (context, v, _) => Column(
+              children: [
+                for (final o in _kViewOptions)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: ChoiceTile(
+                      icon: o.$2,
+                      label: o.$3,
+                      selected: v == o.$1,
+                      onTap: () => gView.value = o.$1,
                     ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 18),
-            const _SectionHeader('Размер поля (классика)'),
-            // В режиме «Уровни» размер задаёт сам уровень — настройка на него
-            // не влияет, о чём и говорит подпись секции.
-            ValueListenableBuilder<int>(
-              valueListenable: gClassicSize,
-              builder: (context, size, _) => Column(
-                children: [
-                  for (final o in kClassicSizes)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: _ViewButton(
-                        label: '${o.$2}  ·  ${o.$1}×${o.$1}',
-                        selected: size == o.$1,
-                        onTap: () => gClassicSize.value = o.$1,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 18),
-            const _SectionHeader('Цвет змейки'),
-            // Большой ЖИВОЙ предпросмотр выбранной расцветки (модель, как в игре).
-            Center(
-              child: AnimatedBuilder(
-                animation: Listenable.merge([gSkinIndex, gCustomHsv]),
-                builder: (context, _) => LiveSnakePreview(
-                    skin: currentSkin(),
-                    // Адаптивная ширина: не шире доступной области.
-                    width:
-                        math.min(320, MediaQuery.of(context).size.width - 40),
-                    height: 150),
-              ),
-            ),
-            const SizedBox(height: 16),
-            // Сетка квадратиков-расцветок (8 пресетов + «свой цвет»).
-            ValueListenableBuilder<int>(
-              valueListenable: gSkinIndex,
-              builder: (context, selected, _) => Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 12,
-                    children: [
-                      for (var i = 0; i < kSnakeSkins.length; i++)
-                        _ColorSquare(
-                          skin: kSnakeSkins[i],
-                          selected: i == selected,
-                          onTap: () => gSkinIndex.value = i,
-                        ),
-                      // «Свой цвет» — квадрат текущего HSV с иконкой палитры.
-                      ValueListenableBuilder<HSVColor>(
-                        valueListenable: gCustomHsv,
-                        builder: (context, hsv, _) => _ColorSquare(
-                          skin: skinFromHsv(hsv),
-                          selected: selected == kCustomIndex,
-                          icon: Icons.palette_outlined,
-                          onTap: () => gSkinIndex.value = kCustomIndex,
-                        ),
-                      ),
-                    ],
                   ),
-                  if (selected == kCustomIndex) ...[
-                    const SizedBox(height: 18),
-                    const _HsvPanel(),
-                  ],
-                ],
-              ),
+              ],
             ),
-          ],
+          ),
+        );
+    final size =
+        CartoonPanel(
+          title: 'Размер поля',
+          ribbon: Tone.green,
+          child: ValueListenableBuilder<int>(
+            valueListenable: gClassicSize,
+            builder: (context, size, _) => LayoutBuilder(
+              builder: (context, c) {
+                final tileW = (c.maxWidth - 10) / 2;
+                return Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (final o in kClassicSizes)
+                      SizedBox(
+                        width: tileW,
+                        child: ChoiceTile(
+                          label: o.$2,
+                          caption: '${o.$1} × ${o.$1}',
+                          selected: size == o.$1,
+                          onTap: () => gClassicSize.value = o.$1,
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        );
+    final color =
+        CartoonPanel(
+          title: 'Цвет змейки',
+          ribbon: Tone.gold,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Живой предпросмотр выбранной расцветки — модель, как в
+              // игре, на «песчаной поляне».
+              Center(
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: kOutline,
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  padding: const EdgeInsets.all(3),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(15),
+                      gradient: const RadialGradient(
+                        radius: 0.9,
+                        colors: [Color(0xFFEFE2AE), Color(0xFFCDC57F), kGrass],
+                        stops: [0.0, 0.62, 1.0],
+                      ),
+                    ),
+                    child: AnimatedBuilder(
+                      animation: Listenable.merge([gSkinIndex, gCustomHsv]),
+                      builder: (context, _) => LiveSnakePreview(
+                          skin: currentSkin(),
+                          width: math.min(420 * k, (wide ? w / 2 : w) - 90 * k),
+                          height: 140 * k,
+                          borderRadius: 15),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              // Сетка расцветок (пресеты + «свой цвет»).
+              ValueListenableBuilder<int>(
+                valueListenable: gSkinIndex,
+                builder: (context, selected, _) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: [
+                        for (var i = 0; i < kSnakeSkins.length; i++)
+                          _ColorSquare(
+                            skin: kSnakeSkins[i],
+                            selected: i == selected,
+                            onTap: () => gSkinIndex.value = i,
+                          ),
+                        ValueListenableBuilder<HSVColor>(
+                          valueListenable: gCustomHsv,
+                          builder: (context, hsv, _) => _ColorSquare(
+                            skin: skinFromHsv(hsv),
+                            selected: selected == kCustomIndex,
+                            icon: Icons.palette_rounded,
+                            onTap: () => gSkinIndex.value = kCustomIndex,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (selected == kCustomIndex) ...[
+                      const SizedBox(height: 16),
+                      const _HsvPanel(),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+    return CartoonPage(
+      title: 'Настройки',
+      child: Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: wide ? 1100 : 560 * k),
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(16 * k, 12 * k, 16 * k, 28 * k),
+            children: [
+              if (wide)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(children: [
+                        camera,
+                        SizedBox(height: 18 * k),
+                        size,
+                      ]),
+                    ),
+                    SizedBox(width: 20 * k),
+                    Expanded(child: color),
+                  ],
+                )
+              else ...[
+                camera,
+                SizedBox(height: 18 * k),
+                size,
+                SizedBox(height: 18 * k),
+                color,
+              ],
+            ],
+          ),
         ),
       ),
     );
@@ -255,16 +262,16 @@ class _HsvPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final k = context.ui.s;
     return ValueListenableBuilder<HSVColor>(
       valueListenable: gCustomHsv,
       builder: (context, hsv, _) {
         return Container(
-          margin: const EdgeInsets.only(bottom: 12),
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.fromLTRB(14 * k, 12 * k, 14 * k, 14 * k),
           decoration: BoxDecoration(
-            color: const Color(0xCC0A1C2A),
+            color: const Color(0xFFFFFCF3),
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: kPanelBorder),
+            border: Border.all(color: const Color(0xFFC9A877), width: 2),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -282,7 +289,7 @@ class _HsvPanel extends StatelessWidget {
                 onChanged: (f) =>
                     gCustomHsv.value = hsv.withHue((f * 360).clamp(0.0, 359.9)),
               ),
-              const SizedBox(height: 16),
+              SizedBox(height: 16 * k),
               _SliderRow(
                 label: 'Насыщенность',
                 valueText: '${(hsv.saturation * 100).round()}%',
@@ -293,7 +300,7 @@ class _HsvPanel extends StatelessWidget {
                 ],
                 onChanged: (f) => gCustomHsv.value = hsv.withSaturation(f),
               ),
-              const SizedBox(height: 16),
+              SizedBox(height: 16 * k),
               _SliderRow(
                 label: 'Яркость',
                 valueText: '${(hsv.value * 100).round()}%',
@@ -328,23 +335,19 @@ class _SliderRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final k = context.ui.s;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Text(label,
-                style: const TextStyle(
-                    color: Color(0xFFAFC4D2), fontSize: 13)),
+            Text(label, style: rubik(14 * k, weight: 800, color: kInk)),
             const Spacer(),
             Text(valueText,
-                style: const TextStyle(
-                    color: kAccent,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600)),
+                style: rubik(14 * k, weight: 800, color: kInkMuted)),
           ],
         ),
-        const SizedBox(height: 7),
+        SizedBox(height: 7 * k),
         _GradientSlider(value: value, gradient: gradient, onChanged: onChanged),
       ],
     );
@@ -364,7 +367,10 @@ class _GradientSlider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const h = 28.0, thumb = 26.0;
+    // Палец на планшете тот же, но дорожка в 28 точек посреди крупной
+    // панели теряется — растёт вместе с интерфейсом.
+    final k = context.ui.s;
+    final h = 28.0 * k, thumb = 26.0 * k;
     return LayoutBuilder(
       builder: (context, c) {
         final w = c.maxWidth;
@@ -384,7 +390,7 @@ class _GradientSlider extends StatelessWidget {
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(h / 2),
                       gradient: LinearGradient(colors: gradient),
-                      border: Border.all(color: const Color(0x33000000)),
+                      border: Border.all(color: kOutline, width: 2.5),
                     ),
                   ),
                 ),
@@ -397,7 +403,7 @@ class _GradientSlider extends StatelessWidget {
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color: Colors.white,
-                      border: Border.all(color: const Color(0xFF0A1622), width: 3),
+                      border: Border.all(color: kOutline, width: 3),
                       boxShadow: const [
                         BoxShadow(color: Color(0x55000000), blurRadius: 4),
                       ],

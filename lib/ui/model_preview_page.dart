@@ -5,6 +5,7 @@ import 'package:tiny3d/engine/engine_view.dart';
 import '../game/model_viewer.dart';
 import '../state/model_store.dart';
 import '../theme.dart';
+import 'widgets.dart';
 
 /// Раздел «Превью»: интерактивный осмотр модели робо-змеи со всех сторон.
 /// Тяни — вращать орбиту; щипок/колесо мыши — приближать/отдалять.
@@ -21,13 +22,9 @@ class _ModelPreviewPageState extends State<ModelPreviewPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Превью модели'),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-      ),
-      body: Stack(
+    return CartoonPage(
+      title: 'Превью модели',
+      child: Stack(
         children: [
           // Движок не ловит указатель — жесты обрабатывает обёртка ниже.
           Positioned.fill(
@@ -63,19 +60,27 @@ class _ModelPreviewPageState extends State<ModelPreviewPage> {
             ),
           ),
           if (gSnakeModel == null)
-            const Center(
-              child: Text('Модель ещё загружается…',
-                  style: TextStyle(color: kMuted, fontSize: 16)),
+            Center(
+              child: Text('Модель ещё загружается…', style: gameText(18)),
             ),
           Positioned(
             left: 0,
             right: 0,
             bottom: 18,
             child: IgnorePointer(
-              child: Text(
-                'Тяни — вращать   ·   Щипок / колесо — приблизить',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: kMuted.withValues(alpha: 0.8), fontSize: 13),
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xE6FFF7E6),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: kOutline, width: 2),
+                  ),
+                  child: Text(
+                    'Тяни — вращать   ·   Щипок / колесо — приблизить',
+                    style: rubik(13, weight: 700, color: kInk),
+                  ),
+                ),
               ),
             ),
           ),
