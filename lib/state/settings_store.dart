@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../game/season.dart';
 import '../game/time_of_day.dart';
 import '../models/snake_skin.dart';
 import '../models/snake_view.dart';
@@ -46,21 +47,41 @@ const List<(int, String)> kClassicSizes = [
 final ValueNotifier<int> gTimeOfDay = ValueNotifier<int>(0)
   ..addListener(_applyTimeOfDay);
 
-/// Пункты выбора времени суток: (подпись, минута суток; null — по часам).
-/// Минуты — ключевые моменты [kDayKeys]: каждый вид ровно такой, каким его
-/// задумали, а не случайная смесь соседних.
-const List<(String, double?)> kTimesOfDay = [
-  ('Авто', null),
-  ('Рассвет', 6 * 60 + 30),
-  ('День', 12 * 60),
-  ('Закат', 18 * 60 + 15),
-  ('Сумерки', 19 * 60 + 25),
-  ('Ночь', 23 * 60 + 30),
+/// Пункты выбора времени суток. Закреплённые — ключевые моменты [kDayKeys]
+/// СЕГОДНЯШНЕЙ даты (восход и закат зимой и летом в разное время): каждый
+/// вид ровно такой, каким его задумали, а не случайная смесь соседних.
+const List<String> kTimesOfDay = [
+  'Авто',
+  'Рассвет',
+  'День',
+  'Закат',
+  'Сумерки',
+  'Ночь',
 ];
 
 void _applyTimeOfDay() {
-  final i = gTimeOfDay.value.clamp(0, kTimesOfDay.length - 1);
-  DayLook.overrideMinute = kTimesOfDay[i].$2;
+  DayLook.overrideMinute = switch (gTimeOfDay.value) {
+    1 => DayLook.keyMinute(3),
+    2 => (DayLook.keyMinute(4) + DayLook.keyMinute(5)) / 2,
+    3 => DayLook.keyMinute(6),
+    4 => DayLook.keyMinute(7),
+    5 => 23 * 60 + 30,
+    _ => null,
+  };
+}
+
+/// Время года: 0 — по дате телефона, дальше — [Season] по порядку
+/// ([kSeasons]).
+final ValueNotifier<int> gSeason = ValueNotifier<int>(0)
+  ..addListener(_applySeason);
+
+/// Пункты выбора времени года.
+final List<String> kSeasons = ['Авто', for (final s in Season.values) s.title];
+
+void _applySeason() {
+  final i = gSeason.value;
+  SeasonClock.override =
+      i >= 1 && i <= Season.values.length ? Season.values[i - 1] : null;
 }
 
 /// Показана ли обучалка управлению (первый запуск — false).
@@ -100,6 +121,7 @@ const String _kPrefView = 'viewMode';
 const String _kPrefTutorial = 'tutorialSeen';
 const String _kPrefClassicSize = 'classicSize';
 const String _kPrefTimeOfDay = 'timeOfDay';
+const String _kPrefSeason = 'season';
 
 /// Загружает сохранённые настройки и подписывает автосохранение на изменения.
 /// Вызывается один раз в [main] (в фоне — не блокирует первый кадр).
@@ -150,6 +172,8 @@ Future<void> loadSettings() async {
     if (tod != null && tod >= 0 && tod < kTimesOfDay.length) {
       gTimeOfDay.value = tod;
     }
+    final se = _read(() => p.getInt(_kPrefSeason));
+    if (se != null && se >= 0 && se < kSeasons.length) gSeason.value = se;
     gTutorialSeen = _read(() => p.getBool(_kPrefTutorial)) ?? false;
   } catch (_) {
     // Prefs недоступны — играем с дефолтами, без сохранения.
@@ -171,6 +195,7 @@ void _attachAutosave() {
     gView,
     gClassicSize,
     gTimeOfDay,
+    gSeason,
   ]) {
     (n as dynamic).removeListener(_save);
     (n as dynamic).addListener(_save);
@@ -192,6 +217,7 @@ void disableAutosaveForTest() {
     gView,
     gClassicSize,
     gTimeOfDay,
+    gSeason,
   ]) {
     (n as dynamic).removeListener(_save);
   }
@@ -208,6 +234,7 @@ void _save() {
   p.setInt(_kPrefView, gView.value.index);
   p.setInt(_kPrefClassicSize, gClassicSize.value);
   p.setInt(_kPrefTimeOfDay, gTimeOfDay.value);
+  p.setInt(_kPrefSeason, gSeason.value);
 }
 
 /// Отмечает обучалку пройденной (после первого показа).

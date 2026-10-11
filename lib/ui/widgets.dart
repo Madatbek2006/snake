@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 
+import '../game/season.dart';
 import '../game/time_of_day.dart';
 import '../theme.dart';
 import 'responsive.dart';
@@ -481,6 +483,8 @@ class _SkyBackdropState extends State<SkyBackdrop> {
               child: CustomPaint(painter: _CloudsPainter(widget.seed, sky)),
             ),
           ),
+          // Погода времени года: снежинки, листья, лепестки.
+          const Positioned.fill(child: IgnorePointer(child: SeasonFall())),
           ?widget.child,
         ],
       ),
@@ -521,20 +525,21 @@ class _CloudsPainter extends CustomPainter {
       canvas.saveLayer(
           Rect.fromCenter(center: Offset(cx, cy), width: s * 4.5, height: s * 3),
           Paint()..color = Color.fromRGBO(0, 0, 0, alpha));
-      final shade = Paint()..color = sky.cloudShade;
-      final body = Paint()..color = sky.cloud;
+      // Силуэт облака — круги и плоское основание ОДНОЙ фигурой. Тень — та
+      // же фигура, сдвинутая вниз: прежде тень рисовалась кругами, а
+      // основание её не повторяло, и по низу облака шла прямая черта с
+      // волнистой полосой под ней.
+      final shape = Path();
       for (final (o, r) in puffs) {
-        canvas.drawCircle(o + Offset(0, r * 0.18), r, shade);
+        shape.addOval(Rect.fromCircle(center: o, radius: r * 0.94));
       }
-      for (final (o, r) in puffs) {
-        canvas.drawCircle(o, r * 0.94, body);
-      }
-      // плоское основание облака
-      canvas.drawRRect(
-          RRect.fromRectAndRadius(
-              Rect.fromLTRB(puffs.first.$1.dx, cy - s * 0.1, puffs.last.$1.dx, cy + s * 0.45),
-              Radius.circular(s * 0.4)),
-          body);
+      shape.addRRect(RRect.fromRectAndRadius(
+          Rect.fromLTRB(puffs.first.$1.dx, cy - s * 0.1, puffs.last.$1.dx,
+              cy + s * 0.45),
+          Radius.circular(s * 0.4)));
+      canvas.drawPath(
+          shape.shift(Offset(0, s * 0.13)), Paint()..color = sky.cloudShade);
+      canvas.drawPath(shape, Paint()..color = sky.cloud);
       canvas.restore();
     }
   }
@@ -577,6 +582,127 @@ class _CloudsPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CloudsPainter old) =>
       old.seed != seed || old.sky != sky;
+}
+
+/// Погода времени года поверх неба меню: зимой снег, осенью листья, весной
+/// лепестки (летом — ничего). Положение каждого хлопка — функция времени, а
+/// не накопленное состояние: кадр рисуется заново без единого выделения.
+class SeasonFall extends StatefulWidget {
+  const SeasonFall({super.key});
+
+  @override
+  State<SeasonFall> createState() => _SeasonFallState();
+}
+
+class _SeasonFallState extends State<SeasonFall>
+    with SingleTickerProviderStateMixin {
+  late final Ticker _ticker;
+  final ValueNotifier<double> _time = ValueNotifier(0);
+  Season _season = SeasonClock.current();
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker((e) => _time.value = e.inMicroseconds / 1e6);
+    SeasonClock.changes.addListener(_onSeason);
+    _sync();
+  }
+
+  void _onSeason() {
+    if (!mounted) return;
+    setState(() => _season = SeasonClock.current());
+    _sync();
+  }
+
+  // Летом падать нечему — тикер стоит и не будит кадры.
+  void _sync() {
+    final want = _season != Season.summer;
+    if (want && !_ticker.isActive) _ticker.start();
+    if (!want && _ticker.isActive) _ticker.stop();
+  }
+
+  @override
+  void dispose() {
+    SeasonClock.changes.removeListener(_onSeason);
+    _ticker.dispose();
+    _time.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_season == Season.summer) return const SizedBox.shrink();
+    return RepaintBoundary(
+      child: CustomPaint(painter: _FallPainter(_season, _time)),
+    );
+  }
+}
+
+class _FallPainter extends CustomPainter {
+  _FallPainter(this.season, this.time) : super(repaint: time);
+  final Season season;
+  final ValueNotifier<double> time;
+
+  static const _leafColors = [
+    Color(0xFFF27A1A),
+    Color(0xFFD8342A),
+    Color(0xFFF6C21E),
+    Color(0xFFA8642E),
+  ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = time.value;
+    final (count, fall, sway, base) = switch (season) {
+      Season.winter => (70, 38.0, 18.0, 2.4),
+      Season.autumn => (16, 46.0, 40.0, 9.0),
+      _ => (26, 30.0, 34.0, 5.0),
+    };
+    final rnd = math.Random(17);
+    final paint = Paint();
+    final span = size.height + 40;
+    for (var i = 0; i < count; i++) {
+      final x0 = rnd.nextDouble() * size.width;
+      final y0 = rnd.nextDouble() * span;
+      final speed = fall * (0.6 + rnd.nextDouble() * 0.8);
+      final ph = rnd.nextDouble() * 100;
+      final r = base * (0.7 + rnd.nextDouble() * 0.6);
+      final kind = rnd.nextInt(4);
+      final y = (y0 + t * speed) % span - 20;
+      final x = x0 + math.sin(t * 0.8 + ph) * sway + t * 6 % size.width;
+      final px = x % (size.width + 20) - 10;
+      switch (season) {
+        case Season.winter:
+          paint.color = Colors.white.withValues(alpha: 0.85);
+          canvas.drawCircle(Offset(px, y), r, paint);
+        case Season.autumn:
+          canvas.save();
+          canvas.translate(px, y);
+          canvas.rotate(t * (0.8 + kind * 0.3) + ph);
+          // Лист «переворачивается»: сплющивается по одной оси.
+          canvas.scale(1, 0.35 + 0.65 * math.cos(t * 2 + ph).abs());
+          paint.color = _leafColors[kind];
+          canvas.drawOval(
+              Rect.fromCenter(center: Offset.zero, width: r * 1.1, height: r * 2.2),
+              paint);
+          canvas.restore();
+        default:
+          canvas.save();
+          canvas.translate(px, y);
+          canvas.rotate(t * 1.3 + ph);
+          canvas.scale(1, 0.4 + 0.6 * math.cos(t * 2.4 + ph).abs());
+          paint.color =
+              kind < 3 ? const Color(0xFFFFB8D2) : const Color(0xFFFFF4F8);
+          canvas.drawOval(
+              Rect.fromCenter(center: Offset.zero, width: r * 1.6, height: r),
+              paint);
+          canvas.restore();
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _FallPainter old) => old.season != season;
 }
 
 /// Экран-страница: небо, кнопка «назад» и лента-заголовок.

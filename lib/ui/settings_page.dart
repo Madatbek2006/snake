@@ -26,6 +26,15 @@ const List<IconData> _kTimeIcons = [
   Icons.dark_mode_rounded,
 ];
 
+/// Значки времени года — по порядку [kSeasons].
+const List<IconData> _kSeasonIcons = [
+  Icons.event_rounded,
+  Icons.local_florist_rounded,
+  Icons.wb_sunny_rounded,
+  Icons.eco_rounded,
+  Icons.ac_unit_rounded,
+];
+
 /// Квадрат-расцветка: градиент тела и точка-голова (или иконка «своего
 /// цвета») в толстой обводке; выбранный — в золотой рамке с галочкой.
 class _ColorSquare extends StatelessWidget {
@@ -173,10 +182,42 @@ class SettingsPage extends StatelessWidget {
                         width: tileW,
                         child: ChoiceTile(
                           icon: _kTimeIcons[i],
-                          label: kTimesOfDay[i].$1,
+                          label: kTimesOfDay[i],
                           caption: i == 0 ? 'по часам' : null,
                           selected: t == i,
                           onTap: () => gTimeOfDay.value = i,
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        );
+    // Время года: «Авто» — по дате телефона. Остров перекрашивается, над ним
+    // идёт снег, листопад или лепестки.
+    final season =
+        CartoonPanel(
+          title: 'Время года',
+          ribbon: Tone.gold,
+          child: ValueListenableBuilder<int>(
+            valueListenable: gSeason,
+            builder: (context, v, _) => LayoutBuilder(
+              builder: (context, c) {
+                final tileW = (c.maxWidth - 10) / 2;
+                return Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (var i = 0; i < kSeasons.length; i++)
+                      SizedBox(
+                        width: tileW,
+                        child: ChoiceTile(
+                          icon: _kSeasonIcons[i],
+                          label: kSeasons[i],
+                          caption: i == 0 ? 'по дате' : null,
+                          selected: v == i,
+                          onTap: () => gSeason.value = i,
                         ),
                       ),
                   ],
@@ -279,6 +320,8 @@ class SettingsPage extends StatelessWidget {
                         size,
                         SizedBox(height: 18 * k),
                         time,
+                        SizedBox(height: 18 * k),
+                        season,
                       ]),
                     ),
                     SizedBox(width: 20 * k),
@@ -291,6 +334,8 @@ class SettingsPage extends StatelessWidget {
                 size,
                 SizedBox(height: 18 * k),
                 time,
+                SizedBox(height: 18 * k),
+                season,
                 SizedBox(height: 18 * k),
                 color,
               ],

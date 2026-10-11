@@ -1,8 +1,13 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:tiny3d/render/cpu_texture.dart';
 import 'package:tiny3d/render/glb_loader.dart';
 import 'package:vector_math/vector_math_64.dart' show Vector3;
+
+import '../game/season.dart';
+import '../game/season_paint.dart';
 
 /// ============================================================================
 /// ПАРЯЩИЙ ОСТРОВ КЛАССИКИ — запечённая диорама из Blender
@@ -36,7 +41,7 @@ final Map<int, Future<List<GlbPart>?>> _cache = {};
 Future<List<GlbPart>?> loadClassicIsland(int cells) =>
     _cache[cells] ??= _loadIsland(cells);
 
-Future<List<GlbPart>?> _loadIsland(int cells) async {
+Future<List<GlbPart>?> _loadIsland(int cells, {bool mips = true}) async {
   try {
     final parts = <GlbPart>[];
     for (final (name, size) in _chunks) {
@@ -45,7 +50,7 @@ Future<List<GlbPart>?> _loadIsland(int cells) async {
           texSize: size);
       for (final p in glb.parts) {
         // Мипы — иначе мелкий декор вдали рябит: GLB-путь их не строит.
-        p.texture?.generateMips();
+        if (mips) p.texture?.generateMips();
         parts.add(p);
       }
     }
@@ -53,6 +58,55 @@ Future<List<GlbPart>?> _loadIsland(int cells) async {
   } catch (_) {
     return null;
   }
+}
+
+// ── Остров времени года ──────────────────────────────────────────────────────
+
+/// Куски-трава (шапка, бока, поле): осенью желтеют соломой, а не рыжеют
+/// листвой, зимой целиком уходят под снег.
+const _grassChunks = {'ground', 'island', 'field'};
+
+/// Перекрашенные острова: (размер, сезон) → обещание. Летний — это и есть
+/// [loadClassicIsland].
+final Map<(int, Season), Future<List<GlbPart>?>> _seasonal = {};
+
+/// Остров для поля [cells]×[cells] в цветах времени года [season].
+///
+/// Текстуры перекрашиваются в отдельном изоляте ([paintSeason]); исходный
+/// летний остров для этого грузится ЗАНОВО и не кэшируется — держать в памяти
+/// обе копии восьми текстур незачем, а смена сезона в настройках редка.
+Future<List<GlbPart>?> loadSeasonalIsland(int cells, Season season) {
+  if (season == Season.summer) return loadClassicIsland(cells);
+  return _seasonal[(cells, season)] ??= _paintIsland(cells, season);
+}
+
+Future<List<GlbPart>?> _paintIsland(int cells, Season season) async {
+  final raw = await _loadIsland(cells, mips: false);
+  if (raw == null) return null;
+  final out = <GlbPart>[];
+  for (final p in raw) {
+    final tex = p.texture;
+    if (tex == null) {
+      out.add(p);
+      continue;
+    }
+    final name = p.materialName ?? '';
+    final grass = _grassChunks.any((c) => name == 'classic_${c}_baked');
+    final px = await compute(
+        paintSeason,
+        SeasonPaintJob(tex.pixels, tex.width, tex.height,
+            grass: grass,
+            season: season,
+            // Сид — от имени куска, а не hashCode: тот от запуска к запуску
+            // не обязан совпадать, и рощи меняли бы цвета.
+            seed: name.codeUnits.fold(7, (a, c) => (a * 31 + c) & 0xFFFF)));
+    final painted = CpuTexture(tex.width, tex.height, px)..generateMips();
+    out.add(GlbPart(p.mesh, painted,
+        materialName: p.materialName,
+        roughness: p.roughness,
+        metallic: p.metallic));
+  }
+  return out;
 }
 
 /// Двусторонние куски: травинки в кромке и кайме — одна грань (пара граней

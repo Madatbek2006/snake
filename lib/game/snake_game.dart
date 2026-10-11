@@ -37,6 +37,8 @@ import '../state/model_store.dart';
 import '../state/platform_gpu.dart';
 import 'arena_builder.dart';
 import 'night_magic.dart';
+import 'season.dart';
+import 'season_weather.dart';
 import 'snake_geometry.dart';
 import 'time_of_day.dart';
 
@@ -686,7 +688,10 @@ class SnakeGame extends Engine3D {
       // Где на острове грибы и клумбы — ночью над ними зажигаются огни.
       _glowSpots = await loadIslandGlow(_gw);
     }
-    final island = level == null ? await loadClassicIsland(_gw) : null;
+    // Остров — в цветах времени года (осенью рыжий, зимой в снегу).
+    final island = level == null
+        ? await loadSeasonalIsland(_gw, _season = SeasonClock.current())
+        : null;
     return ArenaBuilder(_geo, level, classicIsland: island).build();
   }
 
@@ -841,8 +846,13 @@ class SnakeGame extends Engine3D {
     // модели (демо без арены) живёт на прозрачном фоне и вне часов.
     if (_timed) {
       final magic = _magic = NightMagic(
-          halfW: _gw * _cell / 2, halfD: _gh * _cell / 2, spots: _glowSpots);
+          halfW: _gw * _cell / 2,
+          halfD: _gh * _cell / 2,
+          spots: _glowSpots,
+          // Светлячков зимой не бывает — ночь светят грибы и цветы под снегом.
+          fireflies: _season == Season.winter ? 0 : 72);
       sceneLights.add(magic.appleLight);
+      _weather = SeasonWeather(_season);
       _applyLook(_look ?? DayLook.current());
     }
     _ready = true;
@@ -980,6 +990,11 @@ class SnakeGame extends Engine3D {
   /// Доля тона времени суток у змейки ([Material.sceneTintAmount]).
   double _heroTint = 1;
   NightMagic? _magic;
+
+  /// Время года этой сцены (остров перекрашен под него при сборке) и его
+  /// погода: снег, листопад, лепестки, пух.
+  Season _season = Season.summer;
+  SeasonWeather? _weather;
 
   /// Свет, тон мира, туман и ночная магия — на вид [l]. Небо — отдельно
   /// ([_tickTimeOfDay]): его смесь считается в фоне.
@@ -1341,6 +1356,11 @@ class SnakeGame extends Engine3D {
     if (magic != null) {
       magic.update(dt, _appleObj.transform.position);
       magic.addVisuals(out);
+    }
+    final weather = _weather;
+    if (weather != null) {
+      weather.update(dt, camera3d.eye);
+      weather.addVisuals(out);
     }
 
     transientObjects = out;

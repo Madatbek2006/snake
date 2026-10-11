@@ -220,13 +220,19 @@ class _MapWindow extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(6, 6, 6, 9),
         child: AnimatedBuilder(
           animation: Listenable.merge([gSkinIndex, gCustomHsv]),
-          builder: (context, _) => LiveSnakePreview(
-            skin: currentSkin(),
-            width: width - 18,
-            height: height,
-            borderRadius: 18,
-            view: SnakeView.thirdPerson,
-            arena: true,
+          // Остров перекрашивается под время года при сборке сцены: сменили
+          // сезон в настройках — окно собирается заново.
+          builder: (context, _) => ValueListenableBuilder<int>(
+            valueListenable: gSeason,
+            builder: (context, season, _) => LiveSnakePreview(
+              key: ValueKey(season),
+              skin: currentSkin(),
+              width: width - 18,
+              height: height,
+              borderRadius: 18,
+              view: SnakeView.thirdPerson,
+              arena: true,
+            ),
           ),
         ),
       ),

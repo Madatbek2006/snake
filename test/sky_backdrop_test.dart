@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:snake/game/season.dart';
 import 'package:snake/game/time_of_day.dart';
 import 'package:snake/ui/widgets.dart';
 
@@ -17,7 +18,10 @@ import 'package:snake/ui/widgets.dart';
 void main() {
   const size = Size(390, 844);
 
-  tearDown(() => DayLook.overrideMinute = null);
+  tearDown(() {
+    DayLook.overrideMinute = null;
+    SeasonClock.override = null;
+  });
 
   Future<ByteData> shoot(
     WidgetTester tester,
@@ -106,5 +110,32 @@ void main() {
       b += px.getUint8(o + 2);
     }
     expect(r, greaterThan(b), reason: 'низ закатного неба остался голубым');
+  });
+
+  testWidgets('зимой в меню идёт снег, летом не падает ничего', (tester) async {
+    int moved(ByteData a, ByteData b) {
+      var n = 0;
+      for (var i = 0; i < a.lengthInBytes; i += 4) {
+        if (a.getUint32(i) != b.getUint32(i)) n++;
+      }
+      return n;
+    }
+
+    DayLook.overrideMinute = 12 * 60;
+    SeasonClock.override = Season.winter;
+    final key = await pump(tester);
+    final w1 = await shoot(tester, key, 'winter1');
+    await tester.pump(const Duration(milliseconds: 700));
+    final w2 = await shoot(tester, key, 'winter2');
+    // Снежинки сдвинулись — кадр через 0.7 с другой.
+    expect(moved(w1, w2), greaterThan(200));
+
+    SeasonClock.override = Season.summer;
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    final s1 = await shoot(tester, key, 'summer1');
+    await tester.pump(const Duration(milliseconds: 700));
+    final s2 = await shoot(tester, key, 'summer2');
+    expect(moved(s1, s2), 0, reason: 'летом в меню что-то падает');
   });
 }

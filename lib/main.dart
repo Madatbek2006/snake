@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:tiny3d/ui/splash.dart';
 
 import 'app.dart';
+import 'game/season.dart';
 import 'state/audio_store.dart';
 import 'state/classic_island_store.dart';
 import 'state/model_store.dart';
@@ -20,10 +21,14 @@ Future<void> main() async {
   await detectRenderBackend();
   // Остров выбранного размера — заранее, как только размер поменяли в
   // настройках: к «Играть» он уже прочитан, и партия открывается без загрузки.
-  gClassicSize.addListener(() {
-    unawaited(loadClassicIsland(gClassicSize.value));
+  void preloadIsland() {
+    unawaited(loadSeasonalIsland(gClassicSize.value, SeasonClock.current()));
     unawaited(loadIslandGlow(gClassicSize.value));
-  });
+  }
+
+  gClassicSize.addListener(preloadIsland);
+  // Сменили время года в настройках — перекрашиваем остров заранее.
+  SeasonClock.changes.addListener(preloadIsland);
   // Настройки ждут остров (его размер) и небо (выбранное время суток).
   // Хранилище настроек однажды уже висело — ждать его дольше секунд нельзя,
   // с дефолтами игра живёт.
@@ -45,7 +50,7 @@ Future<void> main() async {
       SplashTask('Остров', () async {
         await settings;
         await Future.wait([
-          loadClassicIsland(gClassicSize.value),
+          loadSeasonalIsland(gClassicSize.value, SeasonClock.current()),
           loadIslandGlow(gClassicSize.value),
         ]);
       }, weight: 3),

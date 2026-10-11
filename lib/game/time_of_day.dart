@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart' show ValueNotifier;
 
 import 'package:vector_math/vector_math_64.dart' show Vector3;
 
+import 'season.dart';
+
 /// ============================================================================
 /// ВРЕМЯ СУТОК — по часам телефона: рассвет, день, закат, сумерки, ночь
 /// ============================================================================
@@ -39,6 +41,25 @@ class DayKey {
     required this.bloom,
   }) : shadowTint = shadowTint ?? tint;
 
+  /// Тот же момент в другую минуту суток (сутки по дате — [dayKeysFor]).
+  DayKey at(int m) => DayKey(
+        minute: m,
+        sky: sky,
+        tint: tint,
+        shadowTint: shadowTint,
+        saturation: saturation,
+        sunColor: sunColor,
+        sun: sun,
+        ambient: ambient,
+        ambientSky: ambientSky,
+        ambientGround: ambientGround,
+        sunElevation: sunElevation,
+        sunAzimuth: sunAzimuth,
+        fog: fog,
+        night: night,
+        bloom: bloom,
+      );
+
   /// Минута суток 0..1440.
   final int minute;
 
@@ -71,8 +92,10 @@ class DayKey {
   final double bloom;
 }
 
-/// Ключевые моменты. Первый и последний — одна и та же ночь (полночь), чтобы
-/// сутки замыкались без скачка.
+/// Ключевые моменты — для РАВНОДЕНСТВИЯ (восход 6:30, закат 18:15). Первый и
+/// последний — одна и та же ночь (полночь), чтобы сутки замыкались без
+/// скачка. На конкретную дату они сдвигаются за восходом и закатом
+/// ([dayKeysFor]).
 final List<DayKey> kDayKeys = [
   _night(0),
   _night(4 * 60 + 40),
@@ -171,6 +194,37 @@ DayKey _night(int minute) => DayKey(
   bloom: 0.8,
 );
 
+/// Сутки на дату [date]: те же моменты, привязанные к восходу и закату этого
+/// дня ([sunTimes]). Зимой ночь наступает к семи вечера, летом — к десяти.
+List<DayKey> dayKeysFor(DateTime date) {
+  final key = date.year * 1000 + date.difference(DateTime(date.year)).inDays;
+  final hit = _keysCache;
+  if (hit != null && hit.$1 == key) return hit.$2;
+  final (rise, set) = sunTimes(date);
+  final sr = rise.round(), ss = set.round();
+  // Сдвиг каждого момента от восхода или заката — как в шаблоне
+  // (равноденствие: восход 6:30, закат 18:15).
+  final minutes = [
+    0,
+    sr - 110, // конец ночи
+    sr - 50, // предрассветные сумерки
+    sr, // рассвет
+    sr + 120, // день
+    ss - 105, // день кончается
+    ss, // закат
+    ss + 70, // сумерки
+    ss + 145, // ночь
+    24 * 60,
+  ];
+  final keys = [
+    for (var i = 0; i < kDayKeys.length; i++) kDayKeys[i].at(minutes[i]),
+  ];
+  _keysCache = (key, keys);
+  return keys;
+}
+
+(int, List<DayKey>)? _keysCache;
+
 /// День — нынешний вид классики: тон белый (остров как запечён), свет змейки
 /// прежний (см. SnakeGame._snakeGraphics).
 DayKey _day(int minute) => DayKey(
@@ -192,11 +246,14 @@ DayKey _day(int minute) => DayKey(
 
 /// Состояние неба и света на конкретную минуту — уже смешанное.
 class DayLook {
-  DayLook._(this.a, this.b, this.t);
+  DayLook._(this.a, this.b, this.t, this.season);
 
   /// Соседние ключевые моменты и доля второго (0..1, сглаженная).
   final DayKey a, b;
   final double t;
+
+  /// Время года: красит тон дня ([SeasonStyle]).
+  final Season season;
 
   String get skyA => a.sky;
   String get skyB => b.sky;
@@ -204,8 +261,13 @@ class DayLook {
   /// Доля неба [skyB]; 0, если небо одно и то же.
   double get skyMix => a.sky == b.sky ? 0.0 : t;
 
-  Color get tint => Color.lerp(a.tint, b.tint, t)!;
-  Color get shadowTint => Color.lerp(a.shadowTint, b.shadowTint, t)!;
+  Color get tint =>
+      _times(Color.lerp(a.tint, b.tint, t)!, kSeasonStyles[season]!.tint);
+  Color get shadowTint => _times(Color.lerp(a.shadowTint, b.shadowTint, t)!,
+      kSeasonStyles[season]!.shadowTint);
+
+  static Color _times(Color x, Color y) =>
+      Color.from(alpha: 1, red: x.r * y.r, green: x.g * y.g, blue: x.b * y.b);
   double get saturation => lerpDouble(a.saturation, b.saturation, t)!;
   Color get sunColor => Color.lerp(a.sunColor, b.sunColor, t)!;
   double get sun => lerpDouble(a.sun, b.sun, t)!;
@@ -233,19 +295,28 @@ class DayLook {
     return x + d * t;
   }
 
-  /// Вид на минуту суток [minute] (0..1440).
-  factory DayLook.at(double minute) {
+  /// Вид на минуту суток [minute] (0..1440) дня [date] (по умолчанию —
+  /// сегодня, [SeasonClock.today]).
+  factory DayLook.at(double minute, [DateTime? date]) {
+    final d = date ?? SeasonClock.today();
+    final keys = dayKeysFor(d);
+    final season = SeasonClock.current();
     final m = minute % 1440;
-    for (var i = 0; i < kDayKeys.length - 1; i++) {
-      final a = kDayKeys[i], b = kDayKeys[i + 1];
+    for (var i = 0; i < keys.length - 1; i++) {
+      final a = keys[i], b = keys[i + 1];
       if (m >= a.minute && m <= b.minute) {
         final raw = (m - a.minute) / math.max(1, b.minute - a.minute);
         // Сглаживание: смена ускоряется в середине перехода, у ключей — плато.
-        return DayLook._(a, b, raw * raw * (3 - 2 * raw));
+        return DayLook._(a, b, raw * raw * (3 - 2 * raw), season);
       }
     }
-    return DayLook._(kDayKeys.first, kDayKeys.first, 0);
+    return DayLook._(keys.first, keys.first, 0, season);
   }
+
+  /// Минута ключевого момента [index] ([kDayKeys]) сегодня — для выбора
+  /// «Рассвет», «Закат»… в настройках: вид ровно такой, каким его задумали.
+  static double keyMinute(int index) =>
+      dayKeysFor(SeasonClock.today())[index].minute.toDouble();
 
   /// Вид на текущий час телефона.
   factory DayLook.now([DateTime? clock]) {
