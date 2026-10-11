@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:tiny3d/ui/splash.dart';
 
@@ -18,6 +19,13 @@ Future<void> main() async {
   // GraphicsSettings фиксируются в конструкторе игры, задним числом их не
   // поменять. Один вызов канала — доли миллисекунды.
   WidgetsFlutterBinding.ensureInitialized();
+  // Только горизонтально: экран запуска и система держат это сами
+  // (AndroidManifest screenOrientation, Info.plist), здесь — на случай
+  // платформ, где манифеста нет, и чтобы поворот не сбивал игру.
+  await SystemChrome.setPreferredOrientations(const [
+    DeviceOrientation.landscapeLeft,
+    DeviceOrientation.landscapeRight,
+  ]);
   await detectRenderBackend();
   // Остров выбранного размера — заранее, как только размер поменяли в
   // настройках: к «Играть» он уже прочитан, и партия открывается без загрузки.
