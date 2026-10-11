@@ -40,20 +40,28 @@ class SeasonPaintJob {
   final int seed;
 }
 
-/// Перекрасить кусок под сезон. Лето — как есть (возвращает исходные пиксели).
-Uint32List paintSeason(SeasonPaintJob job) {
-  if (job.season == Season.summer) return job.pixels;
+/// Перекрасить кусок под сезон НА МЕСТЕ — в его же пикселях, полосами строк.
+///
+/// Без копий: прежде кусок уезжал в изолят копией и возвращался новой
+/// картинкой — три растра на текстуру в пике загрузки, и куча игры
+/// раздувалась на десятки мегабайт, которые потом не отдавала. Между полосами
+/// — пауза в событийный цикл, чтобы заставка не застывала.
+Future<void> paintSeasonInPlace(SeasonPaintJob job) async {
+  if (job.season == Season.summer) return;
   final w = job.width, h = job.height;
-  final src = job.pixels;
-  final out = Uint32List(src.length);
+  final px = job.pixels;
   final p = _Painter(job);
-  for (var y = 0; y < h; y++) {
-    for (var x = 0; x < w; x++) {
-      final i = y * w + x;
-      out[i] = p.pixel(src[i], x, y);
+  const band = 64;
+  for (var y0 = 0; y0 < h; y0 += band) {
+    final y1 = y0 + band < h ? y0 + band : h;
+    for (var y = y0; y < y1; y++) {
+      for (var x = 0; x < w; x++) {
+        final i = y * w + x;
+        px[i] = p.pixel(px[i], x, y);
+      }
     }
+    await Future<void>.delayed(Duration.zero);
   }
-  return out;
 }
 
 class _Painter {

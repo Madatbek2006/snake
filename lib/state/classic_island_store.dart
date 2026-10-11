@@ -1,9 +1,8 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:tiny3d/render/cpu_texture.dart';
 import 'package:tiny3d/render/glb_loader.dart';
+import 'package:tiny3d/render/mesh.dart' show Mesh;
 import 'package:vector_math/vector_math_64.dart' show Vector3;
 
 import '../game/season.dart';
@@ -31,27 +30,41 @@ const _chunks = <(String, int)>[
   ('far', 512), // островки и облака
 ];
 
+/// ОДИН ОСТРОВ В ПАМЯТИ — тот, что сейчас нужен (размер поля и время года).
+///
+/// Остров огромного поля — восемь текстур с мипами, около 35 МБ. Прежде кэш
+/// держал каждый когда-либо открытый размер и каждый сезон, и пара переборов
+/// в настройках добавляла к игре по сотне мегабайт. Сцены, что уже собраны из
+/// прежнего острова, держат его сами, пока живы.
+///
 /// В кэше — ОБЕЩАНИЕ загрузки, а не её результат: второй вызов, пришедший,
 /// пока первый ещё читает файлы (заставка и подгрузка по смене размера в
 /// настройках), ждёт ту же загрузку, а не запускает вторую такую же.
-final Map<int, Future<List<GlbPart>?>> _cache = {};
+(int, Season)? _islandKey;
+Future<List<GlbPart>?>? _island;
 
-/// Части диорамы для поля [cells]×[cells] (null — нет или не загрузилась:
-/// классика остаётся на запасном острове из пропсов).
+/// Части летней диорамы для поля [cells]×[cells] (null — нет или не
+/// загрузилась: классика остаётся на запасном острове из пропсов).
 Future<List<GlbPart>?> loadClassicIsland(int cells) =>
-    _cache[cells] ??= _loadIsland(cells);
+    loadSeasonalIsland(cells, Season.summer);
 
-Future<List<GlbPart>?> _loadIsland(int cells, {bool mips = true}) async {
+Future<List<GlbPart>?> _loadIsland(int cells) async {
   try {
     final parts = <GlbPart>[];
     for (final (name, size) in _chunks) {
       final glb = await GlbLoader.loadAssetParts(
           'assets/models/classic_island_${cells}_$name.glb',
           texSize: size);
+      // ПЛОСКИЕ сетки вместо объектов-треугольников: загрузчик GLB строит
+      // меш из объекта на каждый треугольник (и семи на вершины с
+      // векторами) — остров огромного поля держал так около 40 МБ ради
+      // данных, у которых кроме координат и развёртки ничего нет. Плоский
+      // массив — те же числа, что уходят в видеокарту, без потерь.
       for (final p in glb.parts) {
-        // Мипы — иначе мелкий декор вдали рябит: GLB-путь их не строит.
-        if (mips) p.texture?.generateMips();
-        parts.add(p);
+        parts.add(GlbPart(Mesh.flat(p.mesh.gpuData), p.texture,
+            materialName: p.materialName,
+            roughness: p.roughness,
+            metallic: p.metallic));
       }
     }
     return parts;
@@ -66,47 +79,36 @@ Future<List<GlbPart>?> _loadIsland(int cells, {bool mips = true}) async {
 /// листвой, зимой целиком уходят под снег.
 const _grassChunks = {'ground', 'island', 'field'};
 
-/// Перекрашенные острова: (размер, сезон) → обещание. Летний — это и есть
-/// [loadClassicIsland].
-final Map<(int, Season), Future<List<GlbPart>?>> _seasonal = {};
-
 /// Остров для поля [cells]×[cells] в цветах времени года [season].
 ///
-/// Текстуры перекрашиваются в отдельном изоляте ([paintSeason]); исходный
-/// летний остров для этого грузится ЗАНОВО и не кэшируется — держать в памяти
-/// обе копии восьми текстур незачем, а смена сезона в настройках редка.
+/// Летний — как запечён; остальные перекрашиваются НА МЕСТЕ сразу после
+/// загрузки ([paintSeasonInPlace]), до мипов.
 Future<List<GlbPart>?> loadSeasonalIsland(int cells, Season season) {
-  if (season == Season.summer) return loadClassicIsland(cells);
-  return _seasonal[(cells, season)] ??= _paintIsland(cells, season);
+  final key = (cells, season);
+  if (_islandKey == key && _island != null) return _island!;
+  _islandKey = key;
+  return _island = _paintIsland(cells, season);
 }
 
 Future<List<GlbPart>?> _paintIsland(int cells, Season season) async {
-  final raw = await _loadIsland(cells, mips: false);
+  final raw = await _loadIsland(cells);
   if (raw == null) return null;
-  final out = <GlbPart>[];
   for (final p in raw) {
     final tex = p.texture;
-    if (tex == null) {
-      out.add(p);
-      continue;
-    }
+    if (tex == null) continue;
     final name = p.materialName ?? '';
     final grass = _grassChunks.any((c) => name == 'classic_${c}_baked');
-    final px = await compute(
-        paintSeason,
+    await paintSeasonInPlace(
         SeasonPaintJob(tex.pixels, tex.width, tex.height,
             grass: grass,
             season: season,
             // Сид — от имени куска, а не hashCode: тот от запуска к запуску
             // не обязан совпадать, и рощи меняли бы цвета.
             seed: name.codeUnits.fold(7, (a, c) => (a * 31 + c) & 0xFFFF)));
-    final painted = CpuTexture(tex.width, tex.height, px)..generateMips();
-    out.add(GlbPart(p.mesh, painted,
-        materialName: p.materialName,
-        roughness: p.roughness,
-        metallic: p.metallic));
+    // Мипы — иначе мелкий декор вдали рябит: GLB-путь их не строит.
+    tex.generateMips();
   }
-  return out;
+  return raw;
 }
 
 /// Двусторонние куски: травинки в кромке и кайме — одна грань (пара граней

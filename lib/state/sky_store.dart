@@ -36,6 +36,9 @@ Future<Skybox?> _loadBase(String name) async {
 /// Небо на вид [look]: одна панорама или смесь двух соседних. null — неба нет
 /// (не загрузилось): движок остаётся на градиенте фона, игра работает.
 Future<Environment?> skyFor(DayLook look) async {
+  // В памяти — только панорамы этого часа (одна или две соседние): каждая
+  // ~6 МБ, и за сутки их набиралось пять.
+  _base.removeWhere((k, _) => k != look.skyA && k != look.skyB);
   final a = await loadTimeSky(look.skyA);
   if (a == null) return null;
   final t = look.skyMix;

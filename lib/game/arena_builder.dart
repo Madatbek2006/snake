@@ -4,7 +4,9 @@ import 'dart:ui' show Color;
 import 'package:tiny3d/build/material.dart';
 import 'package:tiny3d/build/object3d.dart';
 import 'package:tiny3d/build/scene_builder.dart';
+import 'package:tiny3d/math/transform3d.dart';
 import 'package:tiny3d/render/glb_loader.dart';
+import 'package:tiny3d/world/game_object.dart';
 
 import '../models/level.dart';
 import '../state/classic_island_store.dart';
@@ -148,13 +150,22 @@ class ArenaBuilder {
       // Свет запечён в текстуры — движок его не досвечивает (unlit). Тень
       // солнца от змейки и яблока остров ПРИНИМАЕТ (bakedShadow), а свою не
       // отбрасывает: тени деревьев и кустов уже запечены.
+      //
+      // Меш куска идёт в сцену КАК ЕСТЬ (addBuilt): через Object3D он
+      // разворачивался в объекты-треугольники, и сто тысяч треугольников
+      // острова держали ~45 МБ сверх своих плоских данных. Заодно меш общий
+      // у окна на главной и у партии — одна копия и в кэше нативного яруса.
       for (final part in island) {
         final tex = part.texture;
         if (tex == null) continue;
-        b.add(Object3D.fromTriangles(part.mesh.triangles).material(
-            Material.textured(tex,
-                    unlit: true, doubleSided: classicIslandDoubleSided(part))
-                .copyWith(castShadow: false, bakedShadow: true)));
+        b.addBuilt(GameObject3D(
+          mesh: part.mesh,
+          material: Material.textured(tex,
+                  unlit: true, doubleSided: classicIslandDoubleSided(part))
+              .copyWith(castShadow: false, bakedShadow: true),
+          transform: Transform3D(),
+          isStatic: true,
+        ));
       }
       return;
     }

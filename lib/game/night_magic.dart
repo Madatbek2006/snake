@@ -6,7 +6,8 @@ import 'package:tiny3d/build/material.dart';
 import 'package:tiny3d/build/object3d.dart';
 import 'package:tiny3d/build/primitives.dart';
 import 'package:tiny3d/render/cpu_texture.dart';
-import 'package:tiny3d/render/mesh.dart' show MeshTriangle, MeshVertex;
+import 'package:tiny3d/math/transform3d.dart';
+import 'package:tiny3d/render/mesh.dart' show Mesh, MeshTriangle, MeshVertex;
 import 'package:tiny3d/world/game_object.dart';
 import 'package:tiny3d/world/point_light.dart';
 import 'package:vector_math/vector_math_64.dart';
@@ -238,11 +239,18 @@ class NightMagic {
     }
   }
 
-  static GameObject3D _ball(double r, Material m) => Object3D.sphere(
-    radius: r,
-    sectors: 8,
-    rings: 6,
-  ).material(m).dynamic().build();
+  /// Шар огонька. Форма одна на радиус и ОБЩАЯ у всех огоньков (плоская
+  /// сетка): прежде каждый из семидесяти светлячков строил свою копию шара из
+  /// объектов-треугольников.
+  static GameObject3D _ball(double r, Material m) => GameObject3D(
+    mesh: _ballMeshes[r] ??=
+        Mesh.flat(Mesh(Primitives.sphere(r, sectors: 8, rings: 6)).gpuData),
+    material: m,
+    transform: Transform3D(),
+    isStatic: false,
+  );
+
+  static final Map<double, Mesh> _ballMeshes = {};
 
   static final Map<int, Material> _poolMats = {};
 
@@ -407,9 +415,13 @@ class _Shell {
         tris.add(MeshTriangle(v(t.a), v(t.b), v(t.c)));
       }
     }
-    obj = Object3D.fromTriangles(
-      tris,
-    ).material(_levels.first).dynamic().build();
+    // Плоская сетка: объекты-треугольники нужны были только на сборку.
+    obj = GameObject3D(
+      mesh: Mesh.flat(Mesh(tris).gpuData),
+      material: _levels.first,
+      transform: Transform3D(),
+      isStatic: false,
+    );
   }
 
   static const int _steps = 8;

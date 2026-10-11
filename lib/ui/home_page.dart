@@ -127,6 +127,27 @@ class _Subtitle extends StatelessWidget {
   }
 }
 
+/// Главная закрыта другим экраном (партия, настройки): окно в карту отпускает
+/// свой движок. Невидимое окно держало ПОЛНУЮ копию острова — текстуры и
+/// сетки в памяти рендера, — и во время партии их было в памяти две.
+final ValueNotifier<bool> _covered = ValueNotifier(false);
+
+/// Открыть [page] поверх главной. Окно в карту снимается, когда экран целиком
+/// выехал (иначе на время анимации окно стояло бы пустым), и возвращается,
+/// как только экран начал уезжать обратно.
+Future<void> _open(BuildContext context, Widget page) async {
+  final route = MaterialPageRoute<void>(builder: (_) => page);
+  void onStatus(AnimationStatus st) {
+    if (st == AnimationStatus.completed) _covered.value = true;
+  }
+
+  final done = Navigator.of(context).push(route);
+  route.animation?.addStatusListener(onStatus);
+  await done;
+  route.animation?.removeStatusListener(onStatus);
+  _covered.value = false;
+}
+
 /// «Играть» крупно и пара синих кнопок под ней.
 class _Buttons extends StatelessWidget {
   const _Buttons();
@@ -146,9 +167,7 @@ class _Buttons extends StatelessWidget {
             width: 280 * k,
             height: 72 * k,
             fontSize: 30 * k,
-            onTap: () => Navigator.of(
-              context,
-            ).push(MaterialPageRoute(builder: (_) => const GamePage())),
+            onTap: () => _open(context, const GamePage()),
           ),
         ),
         SizedBox(height: 14 * k),
@@ -162,9 +181,7 @@ class _Buttons extends StatelessWidget {
             width: 220 * k,
             height: 56 * k,
             fontSize: 18 * k,
-            onTap: () => Navigator.of(
-              context,
-            ).push(MaterialPageRoute(builder: (_) => const SettingsPage())),
+            onTap: () => _open(context, const SettingsPage()),
           ),
         ),
       ],
@@ -206,14 +223,19 @@ class _MapWindow extends StatelessWidget {
           // сезон в настройках — окно собирается заново.
           builder: (context, _) => ValueListenableBuilder<int>(
             valueListenable: gSeason,
-            builder: (context, season, _) => LiveSnakePreview(
-              key: ValueKey(season),
-              skin: currentSkin(),
-              width: width - 18,
-              height: height,
-              borderRadius: 18,
-              view: SnakeView.thirdPerson,
-              arena: true,
+            builder: (context, season, _) => ValueListenableBuilder<bool>(
+              valueListenable: _covered,
+              builder: (context, covered, _) => covered
+                  ? SizedBox(width: width - 18, height: height)
+                  : LiveSnakePreview(
+                      key: ValueKey(season),
+                      skin: currentSkin(),
+                      width: width - 18,
+                      height: height,
+                      borderRadius: 18,
+                      view: SnakeView.thirdPerson,
+                      arena: true,
+                    ),
             ),
           ),
         ),
