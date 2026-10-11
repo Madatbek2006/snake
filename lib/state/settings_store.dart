@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../game/time_of_day.dart';
 import '../models/snake_skin.dart';
 import '../models/snake_view.dart';
 
@@ -41,6 +42,27 @@ const List<(int, String)> kClassicSizes = [
   (27, 'Огромное'),
 ];
 
+/// Время суток мира и меню: индекс в [kTimesOfDay]. 0 — по часам телефона.
+final ValueNotifier<int> gTimeOfDay = ValueNotifier<int>(0)
+  ..addListener(_applyTimeOfDay);
+
+/// Пункты выбора времени суток: (подпись, минута суток; null — по часам).
+/// Минуты — ключевые моменты [kDayKeys]: каждый вид ровно такой, каким его
+/// задумали, а не случайная смесь соседних.
+const List<(String, double?)> kTimesOfDay = [
+  ('Авто', null),
+  ('Рассвет', 6 * 60 + 30),
+  ('День', 12 * 60),
+  ('Закат', 18 * 60 + 15),
+  ('Сумерки', 19 * 60 + 25),
+  ('Ночь', 23 * 60 + 30),
+];
+
+void _applyTimeOfDay() {
+  final i = gTimeOfDay.value.clamp(0, kTimesOfDay.length - 1);
+  DayLook.overrideMinute = kTimesOfDay[i].$2;
+}
+
 /// Показана ли обучалка управлению (первый запуск — false).
 bool gTutorialSeen = false;
 
@@ -77,6 +99,7 @@ const String _kPrefVal = 'customVal';
 const String _kPrefView = 'viewMode';
 const String _kPrefTutorial = 'tutorialSeen';
 const String _kPrefClassicSize = 'classicSize';
+const String _kPrefTimeOfDay = 'timeOfDay';
 
 /// Загружает сохранённые настройки и подписывает автосохранение на изменения.
 /// Вызывается один раз в [main] (в фоне — не блокирует первый кадр).
@@ -123,6 +146,10 @@ Future<void> loadSettings() async {
     if (cs != null && kClassicSizes.any((o) => o.$1 == cs)) {
       gClassicSize.value = cs;
     }
+    final tod = _read(() => p.getInt(_kPrefTimeOfDay));
+    if (tod != null && tod >= 0 && tod < kTimesOfDay.length) {
+      gTimeOfDay.value = tod;
+    }
     gTutorialSeen = _read(() => p.getBool(_kPrefTutorial)) ?? false;
   } catch (_) {
     // Prefs недоступны — играем с дефолтами, без сохранения.
@@ -143,6 +170,7 @@ void _attachAutosave() {
     gCustomHsv,
     gView,
     gClassicSize,
+    gTimeOfDay,
   ]) {
     (n as dynamic).removeListener(_save);
     (n as dynamic).addListener(_save);
@@ -163,6 +191,7 @@ void disableAutosaveForTest() {
     gCustomHsv,
     gView,
     gClassicSize,
+    gTimeOfDay,
   ]) {
     (n as dynamic).removeListener(_save);
   }
@@ -178,6 +207,7 @@ void _save() {
   p.setDouble(_kPrefVal, hsv.value);
   p.setInt(_kPrefView, gView.value.index);
   p.setInt(_kPrefClassicSize, gClassicSize.value);
+  p.setInt(_kPrefTimeOfDay, gTimeOfDay.value);
 }
 
 /// Отмечает обучалку пройденной (после первого показа).

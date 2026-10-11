@@ -16,6 +16,16 @@ const List<(SnakeView, IconData, String)> _kViewOptions = [
   (SnakeView.topDown, Icons.grid_view_rounded, 'Сверху (2.5D)'),
 ];
 
+/// Значки времени суток — по порядку [kTimesOfDay].
+const List<IconData> _kTimeIcons = [
+  Icons.schedule_rounded,
+  Icons.wb_twilight_rounded,
+  Icons.wb_sunny_rounded,
+  Icons.wb_twilight_rounded,
+  Icons.nights_stay_rounded,
+  Icons.dark_mode_rounded,
+];
+
 /// Квадрат-расцветка: градиент тела и точка-голова (или иконка «своего
 /// цвета») в толстой обводке; выбранный — в золотой рамке с галочкой.
 class _ColorSquare extends StatelessWidget {
@@ -143,6 +153,38 @@ class SettingsPage extends StatelessWidget {
             ),
           ),
         );
+    // Время суток: «Авто» идёт по часам телефона, остальные закрепляют вид.
+    // Смена видна сразу — небо этого экрана перекрашивается под выбор.
+    final time =
+        CartoonPanel(
+          title: 'Время суток',
+          ribbon: Tone.green,
+          child: ValueListenableBuilder<int>(
+            valueListenable: gTimeOfDay,
+            builder: (context, t, _) => LayoutBuilder(
+              builder: (context, c) {
+                final tileW = (c.maxWidth - 10) / 2;
+                return Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (var i = 0; i < kTimesOfDay.length; i++)
+                      SizedBox(
+                        width: tileW,
+                        child: ChoiceTile(
+                          icon: _kTimeIcons[i],
+                          label: kTimesOfDay[i].$1,
+                          caption: i == 0 ? 'по часам' : null,
+                          selected: t == i,
+                          onTap: () => gTimeOfDay.value = i,
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        );
     final color =
         CartoonPanel(
           title: 'Цвет змейки',
@@ -235,6 +277,8 @@ class SettingsPage extends StatelessWidget {
                         camera,
                         SizedBox(height: 18 * k),
                         size,
+                        SizedBox(height: 18 * k),
+                        time,
                       ]),
                     ),
                     SizedBox(width: 20 * k),
@@ -245,6 +289,8 @@ class SettingsPage extends StatelessWidget {
                 camera,
                 SizedBox(height: 18 * k),
                 size,
+                SizedBox(height: 18 * k),
+                time,
                 SizedBox(height: 18 * k),
                 color,
               ],

@@ -11,6 +11,7 @@ import 'package:tiny3d/render/renderer3d.dart' show ShadingMode;
 import 'package:tiny3d/world/game_object.dart';
 
 import 'package:snake/game/snake_game.dart';
+import 'package:snake/game/time_of_day.dart';
 import 'package:snake/models/snake_view.dart';
 import 'package:snake/state/model_store.dart';
 
@@ -148,6 +149,8 @@ void main() {
       ..lightCeiling = lg.ceiling
       ..setAmbientColors(lg.ambientSky, lg.ambientGround)
       ..setSunColor(lg.sunColor)
+      // Тон сцены — время суток (SNAKE_CLOCK задаёт час снимка).
+      ..setSceneTint(lg.sceneTint, lg.sceneSaturation, shadow: lg.sceneShadowTint)
       ..skybox = game.environment?.skybox;
 
     final objects = <GameObject3D>[
@@ -284,8 +287,9 @@ void main() {
       expect(r.gpuPerPixelLight, isTrue,
           reason: 'просили phong, но свет остался вершинным');
     }
+    // Свечение классики — по часу (время суток; SNAKE_CLOCK задаёт час).
     expect(r.post.bloomStrength, double.tryParse(bloomStrEnv) ??
-        game.graphics.post.bloomStrength,
+        DayLook.current().bloom,
         reason: 'снимок снят не с игровым набором поста — мерили бы не то, '
             'что видит игрок');
 

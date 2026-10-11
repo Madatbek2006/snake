@@ -343,7 +343,14 @@ def rock(x, y, z, s, coll, rnd, i, moss=True):
              seed=300 + i)
 
 
+# ОГНИ НОЧИ: где стоят грибы и цветы — для игры (--glow-json). Ночью игра
+# зажигает над ними свечение: сами они запечены в текстуру и светиться не
+# умеют, а где они, знает только эта сборка.
+GLOW = []
+
+
 def mushroom(x, y, z, s, coll, rnd, i):
+    GLOW.append({"kind": "mushroom", "pos": [x, y, z + 0.62 * s], "size": s})
     bm = bmesh.new()
     cone_mesh(bm, (x, y, z - 0.1), 0.16 * s, 0.13 * s, 0.6 * s, seg=8)
     mesh_ob(f"mush{i}_stem", bm, flat_mat("stem", "stem"), coll)
@@ -358,6 +365,7 @@ def mushroom(x, y, z, s, coll, rnd, i):
 
 
 def flower_patch(x, y, z, coll, rnd, i, color):
+    GLOW.append({"kind": "flowers", "pos": [x, y, z + 0.35], "color": color})
     fm = flat_mat("fl_" + color, "fl_" + color, glow=0.45)
     cm = flat_mat("fl_center", "fl_center", glow=0.45)
     for k in range(rnd.randint(5, 9)):
@@ -365,6 +373,7 @@ def flower_patch(x, y, z, coll, rnd, i, color):
         d = rnd.uniform(0, 0.9)
         fx, fy = x + math.cos(a) * d, y + math.sin(a) * d
         h = rnd.uniform(0.25, 0.45)
+        GLOW.append({"kind": "flower", "pos": [fx, fy, z + h], "color": color})
         blob(f"fl{i}_{k}", (fx, fy, z + h), (0.16, 0.16, 0.08), fm, coll,
              subdiv=1, lump=0.0)
         blob(f"fl{i}_{k}c", (fx, fy, z + h + 0.06), (0.06,) * 3, cm, coll,
@@ -1315,8 +1324,18 @@ def main():
     ap.add_argument("--cells", type=int, default=15)
     ap.add_argument("--preview")
     ap.add_argument("--bake", action="store_true")
+    ap.add_argument("--glow-json", help="куда записать огни ночи (без запекания)")
     a = ap.parse_args(argv)
     H, R = build(a.cells)
+    if a.glow_json:
+        # Оси игры: экспорт GLB идёт с export_yup — (x, y, z) Blender → (x, z, −y).
+        import json
+        out = [dict(g, pos=[round(g["pos"][0], 3), round(g["pos"][2], 3),
+                            round(-g["pos"][1], 3)]) for g in GLOW]
+        with open(a.glow_json, "w") as f:
+            json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
+        print(f"GLOW {len(out)} -> {a.glow_json}")
+        return
     light_rig()
     tris = sum(sum(len(p.vertices) - 2 for p in o.data.polygons)
                for o in bpy.data.objects if o.type == "MESH"

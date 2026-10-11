@@ -12,6 +12,7 @@ import 'package:tiny3d/render/renderer3d.dart';
 import 'frame_checks.dart';
 
 import 'package:snake/game/snake_game.dart';
+import 'package:snake/game/time_of_day.dart';
 import 'package:snake/models/snake_view.dart';
 import 'package:snake/state/model_store.dart';
 
@@ -90,9 +91,15 @@ void main() {
     // есть показывал не ту постановку света, что видит игрок.
     final lg = game.lighting;
     r
+      ..ambient = lg.ambient
+      ..sunWeight = lg.sun
       ..lightCeiling = lg.ceiling
       ..setAmbientColors(lg.ambientSky, lg.ambientGround)
-      ..setSunColor(lg.sunColor);
+      ..setSunColor(lg.sunColor)
+      // Время суток: тон мира и туман этого часа (SNAKE_CLOCK задаёт час).
+      ..setSceneTint(lg.sceneTint, lg.sceneSaturation,
+          shadow: lg.sceneShadowTint)
+      ..setFog(color: DayLook.current().fog);
     // Чистый Dart-путь вместо нативного — половина парного замера «C == Dart?».
     r.debugForceDartRaster = Platform.environment['GS_DART'] == '1';
 
@@ -131,11 +138,11 @@ void main() {
     // нарисовала сцена. Без этой пары снимок утверждает лишь «объекты в списке
     // есть», а на PNG может быть пусто.
     r.renderFrame(w / h, game.camera3d, const [],
-        pointLights: game.sceneLights, sunDirection: g.sunDirection);
+        pointLights: game.sceneLights, sunDirection: lg.sunDirection);
     final background = Uint32List.fromList(r.debugFrameColor);
 
     r.renderFrame(w / h, game.camera3d, objects,
-        pointLights: game.sceneLights, sunDirection: g.sunDirection);
+        pointLights: game.sceneLights, sunDirection: lg.sunDirection);
 
     final color = r.debugFrameColor;
     final bytes = color.buffer.asUint8List(color.offsetInBytes, w * h * 4);

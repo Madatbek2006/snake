@@ -36,7 +36,9 @@ import '../state/sky_store.dart';
 import '../state/model_store.dart';
 import '../state/platform_gpu.dart';
 import 'arena_builder.dart';
+import 'night_magic.dart';
 import 'snake_geometry.dart';
+import 'time_of_day.dart';
 
 /// ============================================================================
 /// SNAKE 3D — классическая «змейка», построенная поверх движка tiny3d
@@ -366,7 +368,13 @@ class SnakeGame extends Engine3D {
   /// пройдёт с софт-набором (GPU ещё не доказал себя) — на глаз это не ловится.
   void _syncPostToBackend() {
     if (!loaded) return;
-    final want = renderer3d.stats.gpuActive ? graphics.post : _softPost;
+    final gpu = renderer3d.stats.gpuActive;
+    var want = gpu ? graphics.post : _softPost;
+    // Свечение — по часу: ночью сильнее (светлячки и огни в ореолах).
+    final look = _look;
+    if (gpu && look != null && _timed) {
+      want = want.copyWith(bloomStrength: look.bloom);
+    }
     if (renderer3d.post != want) renderer3d.post = want;
   }
 
@@ -670,8 +678,13 @@ class SnakeGame extends Engine3D {
     // Небо 360° и парящий остров — у классики. Уровень (в игре их сейчас нет;
     // механика осталась для проверок правил) строится без них.
     if (level == null) {
-      final sky = await loadSky();
+      // Небо ЧАСА: панорама времени суток или смесь двух соседних.
+      final look = _look = DayLook.current();
+      _skyKey = look.skyKey;
+      final sky = await skyFor(look);
       if (sky != null) environment = sky;
+      // Где на острове грибы и клумбы — ночью над ними зажигаются огни.
+      _glowSpots = await loadIslandGlow(_gw);
     }
     final island = level == null ? await loadClassicIsland(_gw) : null;
     return ArenaBuilder(_geo, level, classicIsland: island).build();
@@ -824,6 +837,14 @@ class SnakeGame extends Engine3D {
       }
     }
     if (_pendingSkin != null) setSkin(_pendingSkin!);
+    // ВРЕМЯ СУТОК — у острова классики (и в окне карты на главной); витрина
+    // модели (демо без арены) живёт на прозрачном фоне и вне часов.
+    if (_timed) {
+      final magic = _magic = NightMagic(
+          halfW: _gw * _cell / 2, halfD: _gh * _cell / 2, spots: _glowSpots);
+      sceneLights.add(magic.appleLight);
+      _applyLook(_look ?? DayLook.current());
+    }
     _ready = true;
   }
 
@@ -943,9 +964,81 @@ class SnakeGame extends Engine3D {
 
   // ── Игровой цикл ────────────────────────────────────────────────────────────
 
+  // ── Время суток ─────────────────────────────────────────────────────────────
+  /// Идёт ли здесь время суток: классика (и её окно на главной), не витрина.
+  bool get _timed => level == null && !(demo && !demoArena);
+
+  DayLook? _look;
+  List<GlowSpot> _glowSpots = const [];
+  String? _skyKey;
+
+  /// Яблоко ночью светится само (иначе в синеве его не видно — а это цель).
+  Material? _appleDayMat;
+  bool _skyBusy = false;
+  double _lookClock = 0;
+
+  /// Доля тона времени суток у змейки ([Material.sceneTintAmount]).
+  double _heroTint = 1;
+  NightMagic? _magic;
+
+  /// Свет, тон мира, туман и ночная магия — на вид [l]. Небо — отдельно
+  /// ([_tickTimeOfDay]): его смесь считается в фоне.
+  void _applyLook(DayLook l) {
+    _look = l;
+    lighting
+      ..ambient = l.ambient
+      ..sun = l.sun
+      ..ambientSky = l.ambientSky
+      ..ambientGround = l.ambientGround
+      ..sunColor = l.sunColor
+      ..sceneTint = l.tint
+      ..sceneShadowTint = l.shadowTint
+      ..sceneSaturation = l.saturation;
+    lighting.sunDirection.setFrom(l.sunDirection);
+    renderer3d.setFog(color: l.fog);
+    _magic?.night = l.night;
+    // Змейка — герой: ночью берёт только половину тона, иначе тёмно-синяя
+    // змейка тонет в тёмно-синем поле; на закате — чуть меньше тёмного тона
+    // (по яркости тона). Шаг 0.05 — материалы пересобираются лишь несколько
+    // раз за сумерки, а не каждую секунду.
+    final t = l.tint;
+    final dim = 1 - (0.2126 * t.r + 0.7152 * t.g + 0.0722 * t.b);
+    final hero =
+        ((1 - math.max(0.5 * l.night, 0.6 * dim)) * 20).round() / 20;
+    if (hero != _heroTint) {
+      _heroTint = hero;
+      _dropModelMats();
+    }
+    if (_magic != null && level?.food == null) {
+      _appleDayMat ??= _appleObj.material;
+      _appleObj.material = l.night > 0.45 ? NightMagic.appleMaterial : _appleDayMat!;
+    }
+  }
+
+  /// Раз в секунду — свежий вид по часам; небо пересобирается, только когда
+  /// заметно сменилось (смесь шагами по 2%), и не чаще одной сборки разом.
+  void _tickTimeOfDay(double dt) {
+    if (!_timed) return;
+    _lookClock += dt;
+    if (_lookClock < 1.0) return;
+    _lookClock = 0;
+    final l = DayLook.current();
+    _applyLook(l);
+    if (l.skyKey == _skyKey || _skyBusy) return;
+    _skyBusy = true;
+    final key = l.skyKey;
+    skyFor(l).then((sky) {
+      _skyBusy = false;
+      if (removed || sky == null) return;
+      _skyKey = key;
+      environment = sky;
+    }, onError: (Object _) => _skyBusy = false);
+  }
+
   @override
   void update(double dt) {
     _syncPostToBackend();
+    if (_ready) _tickTimeOfDay(dt);
     if (_ready && dt > 0) {
       final d = math.min(dt, 1 / 15);
       if (demo) {
@@ -1243,6 +1336,13 @@ class SnakeGame extends Engine3D {
     // Брызги поедания (прозрачные билборды — рендер сам их смешает).
     out.addAll(_fx.visuals);
 
+    // Ночная магия: светлячки и свет яблока (днём их нет вовсе).
+    final magic = _magic;
+    if (magic != null) {
+      magic.update(dt, _appleObj.transform.position);
+      magic.addVisuals(out);
+    }
+
     transientObjects = out;
   }
 
@@ -1427,8 +1527,10 @@ class SnakeGame extends Engine3D {
 
   /// Материалы частей GLB под цвет тела [tint]. Строим по разу на расцветку
   /// и кэшируем в полях `_*Mats`.
-  List<Material> _matsFor(GlbParts parts, Color tint) =>
-      [for (final p in parts.parts) _materialFor(p, tint)];
+  List<Material> _matsFor(GlbParts parts, Color tint) => [
+        for (final p in parts.parts)
+          _materialFor(p, tint).copyWith(sceneTintAmount: _heroTint),
+      ];
 
   /// Материал части — через манифест движка ([BlenderSceneManifest]):
   /// запечённая текстура (точный вид Blender) либо сплошной самосвет для
@@ -1772,6 +1874,10 @@ class SnakeGame extends Engine3D {
     // GLB-модель: материалы перекрашены под расцветку и закэшированы — роняем
     // кэш, следующий кадр соберёт их заново уже в новом цвете. Без этого
     // выбранный в настройках цвет до модели не доезжал вовсе.
+    _dropModelMats();
+  }
+
+  void _dropModelMats() {
     _segMats = null;
     _headMats = null;
     _neck1Mats = null;

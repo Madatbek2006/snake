@@ -20,8 +20,15 @@ Future<void> main() async {
   await detectRenderBackend();
   // Остров выбранного размера — заранее, как только размер поменяли в
   // настройках: к «Играть» он уже прочитан, и партия открывается без загрузки.
-  gClassicSize.addListener(
-      () => unawaited(loadClassicIsland(gClassicSize.value)));
+  gClassicSize.addListener(() {
+    unawaited(loadClassicIsland(gClassicSize.value));
+    unawaited(loadIslandGlow(gClassicSize.value));
+  });
+  // Настройки ждут остров (его размер) и небо (выбранное время суток).
+  // Хранилище настроек однажды уже висело — ждать его дольше секунд нельзя,
+  // с дефолтами игра живёт.
+  final settings =
+      loadSettings().timeout(const Duration(seconds: 3), onTimeout: () {});
   // ВСЯ ЗАГРУЗКА — НА ЗАСТАВКЕ, как в обычных играх. Раньше её делал первый
   // экран: на месте живого окна в карту стояла полоса загрузки (замерено:
   // 0.9 с на macOS, 1.9 с на эмуляторе, и ещё кадр заливки острова). Заставка
@@ -34,14 +41,19 @@ Future<void> main() async {
     minDuration: const Duration(milliseconds: 900),
     tasks: [
       // Остров — того размера, что сохранён в настройках: поэтому после них.
-      // Хранилище настроек однажды уже висело — ждать его дольше секунд
-      // нельзя, с дефолтами игра живёт.
+      // С ним — его ночные огни (где грибы и цветы).
       SplashTask('Остров', () async {
-        await loadSettings().timeout(const Duration(seconds: 3),
-            onTimeout: () {});
-        await loadClassicIsland(gClassicSize.value);
+        await settings;
+        await Future.wait([
+          loadClassicIsland(gClassicSize.value),
+          loadIslandGlow(gClassicSize.value),
+        ]);
       }, weight: 3),
-      SplashTask('Небо', loadSky),
+      // Небо — того часа, что выбран в настройках (или по часам телефона).
+      SplashTask('Небо', () async {
+        await settings;
+        await loadSky();
+      }),
       // Модель робо-змеи (голова/сегменты/хвост из Blender).
       SplashTask('Змейка', loadSnakeModel, weight: 2),
       // Плеер и сэмпл «хруста»: иначе первое яблоко давало фриз кадра.

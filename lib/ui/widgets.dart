@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 
+import '../game/time_of_day.dart';
 import '../theme.dart';
 import 'responsive.dart';
 
@@ -409,49 +412,102 @@ class ChoiceTile extends StatelessWidget {
   }
 }
 
-/// Небо классики: градиент как у панорамы карты и пухлые облака.
-class SkyBackdrop extends StatelessWidget {
+/// Небо классики: градиент как у панорамы карты и пухлые облака — в цветах
+/// ЧАСА ([DayLook.uiSky]): днём голубое, на закате розово-оранжевое, ночью
+/// тёмно-синее со звёздами и луной. Меню и мир живут в одном времени суток.
+class SkyBackdrop extends StatefulWidget {
   const SkyBackdrop({super.key, this.child, this.seed = 7});
   final Widget? child;
   final int seed;
 
   @override
+  State<SkyBackdrop> createState() => _SkyBackdropState();
+}
+
+class _SkyBackdropState extends State<SkyBackdrop> {
+  UiSky _sky = DayLook.current().uiSky;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    // За часами — раз в полминуты (смена плавная, шаг незаметен), и сразу,
+    // когда игрок выбрал время в настройках.
+    _timer = Timer.periodic(const Duration(seconds: 30), (_) => _refresh());
+    DayLook.changes.addListener(_refresh);
+  }
+
+  void _refresh() {
+    final s = DayLook.current().uiSky;
+    if (mounted && s != _sky) setState(() => _sky = s);
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    DayLook.changes.removeListener(_refresh);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: const BoxDecoration(
+    final sky = _sky;
+    // Значки статус-бара (часы, сеть) — светлые на тёмном верху неба: ночью
+    // тёмные сливались с ним целиком.
+    final style = sky.top.computeLuminance() < 0.45
+        ? SystemUiOverlayStyle.light
+        : SystemUiOverlayStyle.dark;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: style.copyWith(statusBarColor: Colors.transparent),
+      child: _backdrop(sky),
+    );
+  }
+
+  Widget _backdrop(UiSky sky) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 600),
+      decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [kSkyTop, kSkyMid, kSkyLow],
-          stops: [0.0, 0.55, 1.0],
+          colors: [sky.top, sky.mid, sky.low],
+          stops: const [0.0, 0.55, 1.0],
         ),
       ),
       child: Stack(
         children: [
           Positioned.fill(
-            child: IgnorePointer(child: CustomPaint(painter: _CloudsPainter(seed))),
+            child: IgnorePointer(
+              child: CustomPaint(painter: _CloudsPainter(widget.seed, sky)),
+            ),
           ),
-          ?child,
+          ?widget.child,
         ],
       ),
     );
   }
 }
 
-/// Пухлые облака: группы кругов с голубоватым низом (как облака карты).
+/// Пухлые облака: группы кругов с подбрюшьем цвета неба (как облака карты);
+/// ночью под ними — звёзды и луна.
 class _CloudsPainter extends CustomPainter {
-  const _CloudsPainter(this.seed);
+  const _CloudsPainter(this.seed, this.sky);
   final int seed;
+  final UiSky sky;
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (sky.stars > 0.02) _night(canvas, size);
     final rnd = math.Random(seed);
     final n = 6 + (size.width / 260).round();
     for (var k = 0; k < n; k++) {
       final cx = rnd.nextDouble() * size.width;
       final cy = size.height * (0.06 + rnd.nextDouble() * 0.85);
       final s = (28 + rnd.nextDouble() * 40) * (0.6 + cy / size.height * 0.6);
-      final alpha = 0.55 + rnd.nextDouble() * 0.4;
+      // Целым слоем облако выглядит прозрачнее, чем стопка полупрозрачных
+      // кругов, — поэтому плотнее (+0.2), чем было у кругов по отдельности.
+      final alpha =
+          math.min(1.0, 0.75 + rnd.nextDouble() * 0.4) * sky.cloudAlpha;
       final puffs = <(Offset, double)>[
         for (var i = 0; i < 5; i++)
           (
@@ -460,9 +516,13 @@ class _CloudsPainter extends CustomPainter {
             s * (i == 2 ? 0.75 : 0.5 + rnd.nextDouble() * 0.15),
           ),
       ];
-      final shade = Paint()
-        ..color = const Color(0xFFBFD3F5).withValues(alpha: alpha);
-      final body = Paint()..color = Colors.white.withValues(alpha: alpha);
+      // Облако — одним слоем с общей прозрачностью: иначе полупрозрачные
+      // круги просвечивали друг сквозь друга пятнами (ночью — заметно).
+      canvas.saveLayer(
+          Rect.fromCenter(center: Offset(cx, cy), width: s * 4.5, height: s * 3),
+          Paint()..color = Color.fromRGBO(0, 0, 0, alpha));
+      final shade = Paint()..color = sky.cloudShade;
+      final body = Paint()..color = sky.cloud;
       for (final (o, r) in puffs) {
         canvas.drawCircle(o + Offset(0, r * 0.18), r, shade);
       }
@@ -475,11 +535,48 @@ class _CloudsPainter extends CustomPainter {
               Rect.fromLTRB(puffs.first.$1.dx, cy - s * 0.1, puffs.last.$1.dx, cy + s * 0.45),
               Radius.circular(s * 0.4)),
           body);
+      canvas.restore();
     }
   }
 
+  /// Звёзды (в верхних двух третях, ярче к зениту) и луна с ореолом.
+  void _night(Canvas canvas, Size size) {
+    final a = sky.stars.clamp(0.0, 1.0);
+    final rnd = math.Random(seed * 31 + 5);
+    final n = (size.width * size.height / 2600).round().clamp(60, 420);
+    final star = Paint();
+    for (var i = 0; i < n; i++) {
+      final y = math.pow(rnd.nextDouble(), 1.6) * size.height * 0.7;
+      final x = rnd.nextDouble() * size.width;
+      final r = 0.6 + rnd.nextDouble() * rnd.nextDouble() * 1.8;
+      final k = (0.35 + rnd.nextDouble() * 0.65) * (1 - y / size.height) * a;
+      star.color = const Color(0xFFF2F5FF).withValues(alpha: k.clamp(0.0, 1.0));
+      canvas.drawCircle(Offset(x, y), r, star);
+    }
+    // Луна — когда ночь вошла в силу.
+    final m = ((a - 0.4) / 0.6).clamp(0.0, 1.0);
+    if (m <= 0) return;
+    final c = Offset(size.width * 0.8, size.height * 0.11);
+    final rad = math.min(size.width, size.height) * 0.055;
+    canvas.drawCircle(
+        c,
+        rad * 4,
+        Paint()
+          ..shader = RadialGradient(colors: [
+            const Color(0xFFB8C8FF).withValues(alpha: 0.35 * m),
+            const Color(0x00B8C8FF),
+          ]).createShader(Rect.fromCircle(center: c, radius: rad * 4)));
+    canvas.drawCircle(
+        c, rad, Paint()..color = const Color(0xFFF1F4FF).withValues(alpha: m));
+    // Пара «морей» — луна, а не фонарь.
+    final sea = Paint()..color = const Color(0xFFC9D2EE).withValues(alpha: m);
+    canvas.drawCircle(c + Offset(-rad * 0.3, -rad * 0.2), rad * 0.28, sea);
+    canvas.drawCircle(c + Offset(rad * 0.25, rad * 0.3), rad * 0.2, sea);
+  }
+
   @override
-  bool shouldRepaint(covariant _CloudsPainter old) => old.seed != seed;
+  bool shouldRepaint(covariant _CloudsPainter old) =>
+      old.seed != seed || old.sky != sky;
 }
 
 /// Экран-страница: небо, кнопка «назад» и лента-заголовок.

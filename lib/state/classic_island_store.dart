@@ -1,4 +1,8 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:tiny3d/render/glb_loader.dart';
+import 'package:vector_math/vector_math_64.dart' show Vector3;
 
 /// ============================================================================
 /// ПАРЯЩИЙ ОСТРОВ КЛАССИКИ — запечённая диорама из Blender
@@ -56,4 +60,46 @@ Future<List<GlbPart>?> _loadIsland(int cells) async {
 bool classicIslandDoubleSided(GlbPart part) {
   final n = part.materialName ?? '';
   return n.contains('border') || n.contains('near');
+}
+
+
+// ── Огни ночи острова ────────────────────────────────────────────────────────
+// Где стоят грибы и клумбы — их выгружает сборка острова
+// (build_classic_island.py --glow-json): в запечённых текстурах они есть, а
+// светиться сами не умеют. Ночью над ними зажигается свечение (night_magic).
+
+/// Одно место огня: гриб (шляпка, [size] — его размер) или клумба ([color]).
+class GlowSpot {
+  GlowSpot(this.kind, this.pos, this.size, this.color);
+  final String kind;
+  final Vector3 pos;
+  final double size;
+  final String? color;
+
+  bool get isMushroom => kind == 'mushroom';
+}
+
+final Map<int, Future<List<GlowSpot>>> _glow = {};
+
+/// Огни острова для поля [cells]×[cells]; пусто — если файла нет.
+Future<List<GlowSpot>> loadIslandGlow(int cells) =>
+    _glow[cells] ??= _loadGlow(cells);
+
+Future<List<GlowSpot>> _loadGlow(int cells) async {
+  try {
+    final raw = await rootBundle
+        .loadString('assets/models/classic_island_${cells}_glow.json');
+    return [
+      for (final g in (jsonDecode(raw) as List).cast<Map<String, dynamic>>())
+        GlowSpot(
+          g['kind'] as String,
+          Vector3((g['pos'][0] as num).toDouble(), (g['pos'][1] as num).toDouble(),
+              (g['pos'][2] as num).toDouble()),
+          (g['size'] as num?)?.toDouble() ?? 1.0,
+          g['color'] as String?,
+        ),
+    ];
+  } catch (_) {
+    return const [];
+  }
 }
