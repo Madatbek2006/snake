@@ -7,7 +7,6 @@ import '../state/settings_store.dart';
 import '../theme.dart';
 import 'game_page.dart';
 import 'live_snake_preview.dart';
-import 'model_preview_page.dart';
 import 'responsive.dart';
 import 'settings_page.dart';
 import 'widgets.dart';
@@ -156,33 +155,16 @@ class _Buttons extends StatelessWidget {
         // Ужимается под доступную ширину, а не вылезает за край.
         FittedBox(
           fit: BoxFit.scaleDown,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ChunkyButton(
-                label: 'Настройки',
-                icon: Icons.tune_rounded,
-                tone: Tone.blue,
-                width: 176 * k,
-                height: 54 * k,
-                fontSize: 16 * k,
-                onTap: () => Navigator.of(
-                  context,
-                ).push(MaterialPageRoute(builder: (_) => const SettingsPage())),
-              ),
-              SizedBox(width: 12 * k),
-              ChunkyButton(
-                label: 'Превью',
-                icon: Icons.view_in_ar_rounded,
-                tone: Tone.blue,
-                width: 146 * k,
-                height: 54 * k,
-                fontSize: 16 * k,
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const ModelPreviewPage()),
-                ),
-              ),
-            ],
+          child: ChunkyButton(
+            label: 'Настройки',
+            icon: Icons.tune_rounded,
+            tone: Tone.blue,
+            width: 220 * k,
+            height: 56 * k,
+            fontSize: 18 * k,
+            onTap: () => Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => const SettingsPage())),
           ),
         ),
       ],

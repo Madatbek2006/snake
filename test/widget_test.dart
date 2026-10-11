@@ -11,6 +11,7 @@ void main() {
     expect(find.byType(HomePage), findsOneWidget);
     expect(find.text('ИГРАТЬ'), findsOneWidget);
     expect(find.text('Настройки'), findsOneWidget);
-    expect(find.text('Превью'), findsOneWidget);
+    // Раздела «Превью» больше нет.
+    expect(find.text('Превью'), findsNothing);
   });
 }

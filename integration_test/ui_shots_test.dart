@@ -89,15 +89,6 @@ void main() {
     await wait(4000);
     await shot('1_home');
 
-    // Превью модели.
-    if (!const bool.fromEnvironment('UI_SKIP_PREVIEW')) {
-    await tester.tap(find.text('Превью'));
-    await wait(7000);
-    await shot('1b_preview');
-    await tester.tap(find.byIcon(Icons.arrow_back_rounded));
-    await wait(800);
-    }
-
     // Настройки: верх и низ.
     await tester.tap(find.text('Настройки'));
     await wait(1500);
