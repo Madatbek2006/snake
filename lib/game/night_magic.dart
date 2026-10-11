@@ -36,7 +36,9 @@ class NightMagic {
     int seed = 11,
   }) {
     final rnd = math.Random(seed);
-    final flyMat = Material.emissive(const Color(0xFFF4FF8E));
+    // Огни ночи тень не отбрасывают: светлячок — свет, а не заслонка.
+    final flyMat =
+        Material.emissive(const Color(0xFFF4FF8E)).copyWith(castShadow: false);
     final mushrooms = [
       for (final s in spots)
         if (s.isMushroom) s,
@@ -126,7 +128,7 @@ class NightMagic {
     }
     for (final f in spots.where((s) => s.kind == 'flowers')) {
       final c = _flowerColor(f.color);
-      final mat = Material.emissive(c);
+      final mat = Material.emissive(c).copyWith(castShadow: false);
       for (var k = 0; k < 2; k++) {
         final a = rnd.nextDouble() * math.pi * 2;
         final d = rnd.nextDouble() * 0.7;
@@ -387,6 +389,7 @@ class _Shell {
              albedo: _gradient(top, mid, bottom, 0.3 + 0.7 * k / (_steps - 1)),
              unlit: true,
              glows: true,
+             castShadow: false,
            ),
        ] {
     final unit = Primitives.sphere(1, sectors: sectors, rings: rings);

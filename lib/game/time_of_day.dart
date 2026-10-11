@@ -79,7 +79,12 @@ class DayKey {
   final double sun, ambient;
   final Color ambientSky, ambientGround;
 
-  /// Солнце: высота над горизонтом и азимут, градусы.
+  /// Солнце: высота над горизонтом и азимут, градусы. Азимут утра, вечера и
+  /// ночи — по солнцу и луне НА ПАНОРАМЕ неба этого часа (камера классики
+  /// смотрит на них): тени ложатся от видимого светила. Днём солнце на небе
+  /// выше кадра — там азимут подобран под свет змейки (швы между звеньями).
+  /// Высота у горизонта — не меньше 8–12°: при настоящих 2–6° тень бусины
+  /// вытягивалась на полполя.
   final double sunElevation, sunAzimuth;
 
   /// Туман — сшит с горизонтом неба этого часа.
@@ -110,8 +115,8 @@ final List<DayKey> kDayKeys = [
     ambient: 0.36,
     ambientSky: Color(0xFF9C8FD0),
     ambientGround: Color(0xFF5E4E7A),
-    sunElevation: 4,
-    sunAzimuth: 45,
+    sunElevation: 8,
+    sunAzimuth: 333,
     fog: Color(0xFF8C7FB8),
     night: 0.6,
     bloom: 0.7,
@@ -127,8 +132,8 @@ final List<DayKey> kDayKeys = [
     ambient: 0.40,
     ambientSky: Color(0xFFE6C9E6),
     ambientGround: Color(0xFFC9A98C),
-    sunElevation: 10,
-    sunAzimuth: 45,
+    sunElevation: 12,
+    sunAzimuth: 333,
     fog: Color(0xFFFFC4A6),
     night: 0.0,
     bloom: 0.6,
@@ -146,8 +151,8 @@ final List<DayKey> kDayKeys = [
     ambient: 0.38,
     ambientSky: Color(0xFFE09AB4),
     ambientGround: Color(0xFFB9785C),
-    sunElevation: 6,
-    sunAzimuth: 225,
+    sunElevation: 12,
+    sunAzimuth: 153,
     fog: Color(0xFFFF9E6E),
     night: 0.0,
     bloom: 0.65,
@@ -163,8 +168,8 @@ final List<DayKey> kDayKeys = [
     ambient: 0.34,
     ambientSky: Color(0xFF8A7CC8),
     ambientGround: Color(0xFF4E3F6E),
-    sunElevation: 2,
-    sunAzimuth: 235,
+    sunElevation: 10,
+    sunAzimuth: 160,
     fog: Color(0xFF6E5C9C),
     night: 0.55,
     bloom: 0.75,
@@ -188,7 +193,7 @@ DayKey _night(int minute) => DayKey(
   ambientSky: const Color(0xFF6C80C8),
   ambientGround: const Color(0xFF2E3560),
   sunElevation: 35,
-  sunAzimuth: 130,
+  sunAzimuth: 189,
   fog: const Color(0xFF1E2C5C),
   night: 1.0,
   bloom: 0.8,
@@ -277,6 +282,9 @@ class DayLook {
   Color get fog => Color.lerp(a.fog, b.fog, t)!;
   double get night => lerpDouble(a.night, b.night, t)!;
   double get bloom => lerpDouble(a.bloom, b.bloom, t)!;
+
+  /// Плотность тени солнца: днём плотная, ночью от луны — бледная.
+  double get shadowStrength => lerpDouble(0.5, 0.28, night)!;
 
   /// Куда светит солнце (вектор «от солнца»), для света змейки.
   Vector3 get sunDirection {

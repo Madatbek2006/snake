@@ -145,13 +145,16 @@ class ArenaBuilder {
     // подложки нет вовсе: под островом должно быть видно небо, а не пол.
     final island = classicIsland;
     if (lvl == null && island != null) {
-      // Свет запечён в текстуры — движок его не досвечивает (unlit).
+      // Свет запечён в текстуры — движок его не досвечивает (unlit). Тень
+      // солнца от змейки и яблока остров ПРИНИМАЕТ (bakedShadow), а свою не
+      // отбрасывает: тени деревьев и кустов уже запечены.
       for (final part in island) {
         final tex = part.texture;
         if (tex == null) continue;
         b.add(Object3D.fromTriangles(part.mesh.triangles).material(
             Material.textured(tex,
-                unlit: true, doubleSided: classicIslandDoubleSided(part))));
+                    unlit: true, doubleSided: classicIslandDoubleSided(part))
+                .copyWith(castShadow: false, bakedShadow: true)));
       }
       return;
     }

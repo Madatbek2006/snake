@@ -51,6 +51,8 @@ class SeasonWeather {
         unlit: true,
         doubleSided: true,
         alphaCutoff: 0.5,
+        // Снежинка тенью поле не пятнает.
+        castShadow: false,
       ),
       transform: Transform3D(),
       isStatic: false,
