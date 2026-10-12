@@ -210,14 +210,23 @@ Future<void> _clip(Directory dir, Map<String, dynamic> c) async {
     game.update(dt);
   }
 
+  // Проба (dry): только ход игры, без кадров — чтобы выбрать посев, при
+  // котором змейка ест чаще и держится подальше от края.
+  final dry = c['dry'] == true;
+  final heads = <List<int>>[];
+
   // Размер кадра узнаём по первому кадру и сообщаем ДО открытия канала:
   // ffmpeg должен знать его прежде, чем прочтёт хоть байт.
-  final first = _frame(game);
-  File('${dir.path}/$name.dims')
-      .writeAsStringSync('${first.width}x${first.height}');
-  final fifo = File('${dir.path}/$name.fifo').openSync(mode: FileMode.writeOnly);
+  final first = dry ? null : _frame(game);
+  RandomAccessFile? fifo;
+  if (first != null) {
+    File('${dir.path}/$name.dims')
+        .writeAsStringSync('${first.width}x${first.height}');
+    fifo = File('${dir.path}/$name.fifo').openSync(mode: FileMode.writeOnly);
+  }
 
   final events = <Map<String, Object>>[];
+  final turns = <Map<String, Object>>[];
   var score = game.score.value;
   final views = (c['views'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
   try {
@@ -231,33 +240,45 @@ Future<void> _clip(Directory dir, Map<String, dynamic> c) async {
           });
         }
       }
-      pilot?.steer();
+      final turn = pilot?.steer() ?? 0;
+      if (turn != 0) turns.add({'frame': f, 'turn': turn});
       game.update(dt);
       if (game.gameOver.value) {
+        if (dry) {
+          heads.add([-1, -1]);
+          break;
+        }
         throw StateError('$name: змейка разбилась на кадре $f — '
             'автопилот не справился, нужен другой посев');
       }
+      final head = game.bodyForTest.first;
+      heads.add([head.x, head.z]);
       if (game.score.value != score) {
         score = game.score.value;
         events.add({'frame': f, 'score': score});
       }
+      if (first == null) continue;
       final img = _frame(game);
       if (img.width != first.width || img.height != first.height) {
         throw StateError('$name: размер кадра сменился на кадре $f');
       }
       final raw = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
-      fifo.writeFromSync(raw!.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes));
+      fifo!.writeFromSync(
+          raw!.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes));
     }
   } finally {
-    fifo.closeSync();
+    fifo?.closeSync();
   }
   File('${dir.path}/$name.json').writeAsStringSync(jsonEncode({
-    'w': first.width,
-    'h': first.height,
+    'w': first?.width,
+    'h': first?.height,
+    'grid': game.gridForTest.$1,
+    'heads': dry ? heads : null,
     'fps': fps,
     'frames': frames,
     'startScore': (c['startScore'] as int?) ?? 0,
     'events': events,
+    'turns': turns,
     'length': game.bodyForTest.length,
   }));
   // ignore: avoid_print
@@ -277,15 +298,24 @@ class _Pilot {
   final SnakeGame game;
   Cell? _lastHead;
 
-  void steer() {
+  /// Решить, куда дальше. Возвращает поворот руля: −1 налево, 1 направо,
+  /// 0 — прямо (или шага ещё не было).
+  int steer() {
     final body = game.bodyForTest;
-    if (body.isEmpty || body.first == _lastHead) return;
+    if (body.isEmpty || body.first == _lastHead) return 0;
     _lastHead = body.first;
     final dir = game.dirForTest;
     final left = Cell(dir.z, -dir.x), right = Cell(-dir.z, dir.x);
     final choice = _choose(body, [dir, left, right]);
-    if (choice == left) game.turnLeft();
-    if (choice == right) game.turnRight();
+    if (choice == left) {
+      game.turnLeft();
+      return -1;
+    }
+    if (choice == right) {
+      game.turnRight();
+      return 1;
+    }
+    return 0;
   }
 
   Cell _choose(List<Cell> body, List<Cell> moves) {

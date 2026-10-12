@@ -85,3 +85,37 @@ def shots(screens=SCREENS, scenes=SCENES):
         w, h = scr['frame']
         for name, sc in scenes.items():
             yield dict(name=f'{name}_{sname}', w=w, h=h, seed=3, **sc)
+
+
+# ── Ролики ───────────────────────────────────────────────────────────────────
+# 3D-отрывки роликов: змейку ведёт автопилот, время идёт ровно 1/60 с на
+# кадр. Снимаются крупнее (2560×1440) и уменьшаются до 1920×1080 при записи.
+# startScore — сколько яблок уже съедено к началу отрывка (по длине змейки).
+
+_GROW = path((2, 12), (2, 9), (6, 9), (6, 12), (10, 12), (10, 8))
+
+
+def clip(name, body, apple, frames, seed, **kw):
+    c = dict(name=name, w=2560, h=1440, fps=60, frames=frames, seed=seed,
+             video=[1920, 1080], warm=20, startScore=len(body) - 5,
+             **{k: v for k, v in pose(body, apple).items()
+                if k not in ('hold', 'warm')})
+    c.update(SUMMER)
+    c.update(kw)
+    return c
+
+
+CLIPS = [
+    clip('v_intro', _PLAY, (7, 3), 240, 5, cells=15, view='third'),
+    clip('v_grow', _GROW, (10, 5), 240, 7, cells=15, view='top'),
+    clip('v_views', _TURN, (4, 6), 300, 9, cells=15, view='third',
+         views=[dict(at=100, view='first'), dict(at=200, view='top')]),
+    clip('v_night', _PLAY, (7, 3), 210, 11, cells=15, view='third', tod=5),
+    clip('v_spring', _PLAY, (7, 3), 85, 13, cells=15, view='third',
+         season='spring'),
+    clip('v_autumn', _TURN, (4, 6), 85, 15, cells=15, view='third',
+         season='autumn'),
+    clip('v_winter', _PLAY, (7, 3), 85, 17, cells=15, view='third',
+         season='winter'),
+    clip('v_skins', _TURN, (4, 6), 180, 19, cells=15, view='third', skin=3),
+]

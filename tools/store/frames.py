@@ -33,14 +33,19 @@ def _encode(name, out, stop):
             return
         time.sleep(0.2)
     w, h = dims.read_text().split('x')
-    fps = json.loads((CONTAINER / f'{name}.spec').read_text())['fps']
+    spec = json.loads((CONTAINER / f'{name}.spec').read_text())
+    fps = spec['fps']
+    # Снято крупнее, чем нужно, — уменьшаем сразу: края ровнее, чем у кадра
+    # в размер ролика.
+    scale = (['-vf', 'scale=%d:%d:flags=lanczos' % tuple(spec['video'])]
+             if 'video' in spec else [])
     out.parent.mkdir(parents=True, exist_ok=True)
     # Промежуточный файл: почти без потерь и с полным цветом (4:4:4) — поверх
     # него ещё рисуются счёт и надписи, и потом ролик жмётся второй раз.
     subprocess.run(
         ['ffmpeg', '-v', 'error', '-y',
          '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', f'{w}x{h}', '-r', str(fps),
-         '-i', str(CONTAINER / f'{name}.fifo'),
+         '-i', str(CONTAINER / f'{name}.fifo'), *scale,
          '-c:v', 'libx264', '-preset', 'medium', '-crf', '8',
          '-pix_fmt', 'yuv444p', str(out)],
         check=True)
@@ -55,6 +60,8 @@ def run(shots=(), clips=(), timeout=3600):
     stop = threading.Event()
     threads = []
     for c in clips:
+        if c.get('dry'):
+            continue
         os.mkfifo(CONTAINER / f"{c['name']}.fifo")
         (CONTAINER / f"{c['name']}.spec").write_text(json.dumps(c))
         t = threading.Thread(target=_encode, args=(
@@ -84,5 +91,36 @@ def run(shots=(), clips=(), timeout=3600):
         for ext in ('png', 'json'):
             shutil.copy(CONTAINER / f"{s['name']}.{ext}", out)
     for c in clips:
-        shutil.copy(CONTAINER / f"{c['name']}.json", BUILD / 'clips')
+        dst = BUILD / ('probe' if c.get('dry') else 'clips')
+        dst.mkdir(parents=True, exist_ok=True)
+        shutil.copy(CONTAINER / f"{c['name']}.json", dst)
     print('кадры ->', out)
+
+
+def _rate(meta):
+    """Насколько удачен отрывок: съеденные яблоки и подальше от края поля
+    (у края камера упирается в кусты). Разбилась змейка — не годится."""
+    heads, g = meta['heads'], meta['grid']
+    if not heads or heads[-1] == [-1, -1]:
+        return float('-inf')
+    walls = [min(x, z, g - 1 - x, g - 1 - z) for x, z in heads]
+    near = sum(1 for d in walls if d <= 1)
+    return (3 * len(meta['events']) + 2 * sum(min(d, 4) for d in walls) / len(walls)
+            - 0.02 * near)
+
+
+def best_seeds(clips, tries=12):
+    """Для каждого ролика — посев, при котором он выходит лучше всего."""
+    probes = [dict(c, name=f"{c['name']}__{k}", seed=k, dry=True)
+              for c in clips for k in range(1, tries + 1)]
+    run([], probes, timeout=3000)
+    out = {}
+    for c in clips:
+        scored = []
+        for k in range(1, tries + 1):
+            meta = json.loads((BUILD / 'probe' / f"{c['name']}__{k}.json").read_text())
+            scored.append((_rate(meta), k, len(meta['events'])))
+        r, k, eats = max(scored)
+        print(f"{c['name']}: посев {k} (оценка {r:.2f}, яблок {eats})")
+        out[c['name']] = k
+    return out
