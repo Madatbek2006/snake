@@ -9,15 +9,11 @@ import 'game/season.dart';
 import 'state/audio_store.dart';
 import 'state/classic_island_store.dart';
 import 'state/model_store.dart';
-import 'state/platform_gpu.dart';
 import 'state/settings_store.dart';
 import 'state/sky_store.dart';
 import 'ui/splash_screen.dart';
 
 Future<void> main() async {
-  // Бэкенд рендера выясняем ДО первого кадра и это ЕДИНСТВЕННОЕ, чего ждём:
-  // GraphicsSettings фиксируются в конструкторе игры, задним числом их не
-  // поменять. Один вызов канала — доли миллисекунды.
   WidgetsFlutterBinding.ensureInitialized();
   // Только горизонтально: экран запуска и система держат это сами
   // (AndroidManifest screenOrientation, Info.plist), здесь — на случай
@@ -31,7 +27,6 @@ Future<void> main() async {
   // «назад» или «домой» посреди партии. «Липкий» режим: свайп от края
   // сначала только показывает полоски, и они сами прячутся обратно.
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-  await detectRenderBackend();
   // Остров выбранного размера — заранее, как только размер поменяли в
   // настройках: к «Играть» он уже прочитан, и партия открывается без загрузки.
   void preloadIsland() {
@@ -53,8 +48,8 @@ Future<void> main() async {
   // грузит, прогревает видеокарту и открывает главный экран, когда его остров
   // уже нарисован (см. Tiny3dSplash).
   runApp(Tiny3dSplash(
-    // На Impeller-OpenGLES игра рисует процессором — прогревать нечего.
-    warmUpGpu: !gForceCpuRender,
+    // Видеокарта — везде, и на OpenGL тоже (см. renderBackend в игре).
+    warmUpGpu: true,
     // Логотипу дать прочитаться, а не мелькнуть.
     minDuration: const Duration(milliseconds: 900),
     tasks: [

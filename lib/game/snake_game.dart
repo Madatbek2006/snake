@@ -3,7 +3,7 @@ import 'dart:typed_data' show Uint32List;
 import 'dart:ui' show Color, FilterQuality, Offset;
 
 import 'package:flutter/foundation.dart'
-    show ValueNotifier, visibleForTesting;
+    show ValueNotifier, debugPrint, visibleForTesting;
 import 'package:flutter/painting.dart' show HSVColor;
 import 'package:flutter/services.dart'
     show LogicalKeyboardKey, KeyEvent, KeyDownEvent;
@@ -35,7 +35,6 @@ import '../state/audio_store.dart';
 import '../state/classic_island_store.dart';
 import '../state/sky_store.dart';
 import '../state/model_store.dart';
-import '../state/platform_gpu.dart';
 import 'arena_builder.dart';
 import 'night_magic.dart';
 import 'season.dart';
@@ -312,15 +311,15 @@ class SnakeGame extends Engine3D {
         // АППАРАТНЫЙ рендер (flutter_gpu/Impeller): свет и туман в шейдерах,
         // глубина и фильтрация — железо. Требует флагов манифеста (Info.plist /
         // AndroidManifest — включены в этом проекте). Где GPU недоступен
-        // (web, старые устройства) — тихий откат на CPU-растеризатор (wasm/FFI).
+        // (web, сбой подъёма) — тихий откат на CPU-растеризатор (wasm/FFI).
         //
-        // Кроме одного случая, который САМ НЕ ОТСЕКАЕТСЯ: Impeller на OpenGLES.
-        // Там flutter_gpu поднимается и молчит, но кадр приходит зеркальным по
-        // вертикали — у GL начало буфера в левом нижнем углу, а этот путь
-        // написан под левый верхний. Спросить бэкенд из Dart нечем, поэтому
-        // ответ приходит от натива (см. [detectRenderBackend]).
-        renderBackend:
-            gForceCpuRender ? RenderBackend.cpu : RenderBackend.gpu,
+        // ВКЛЮЧАЯ Impeller на OpenGL (слабые телефоны без Vulkan 1.1 и
+        // эмуляторы). Раньше там рисовал процессор: кадр выходил зеркальным по
+        // вертикали. Теперь движок сам меряет разворот кадра на первом кадре
+        // (Renderer3D.gpuFrameFlipped) и учитывает его. Замер на эмуляторе
+        // (OpenGL): 19 к/с процессором → 60 к/с видеокартой, кадр не
+        // перевёрнут, вспышек нет (7 с записи, яркость ровная).
+        renderBackend: RenderBackend.gpu,
         textureFilter: TextureFilter.bilinear,
         backgroundTop: level?.bgTop ?? const Color(0xFF2F8FF0),
         backgroundBottom: level?.bgBottom ?? const Color(0xFFCDEBFF),
@@ -1229,6 +1228,7 @@ class SnakeGame extends Engine3D {
 
   @override
   void update(double dt) {
+    if (_kFpsLog) _logFps(dt);
     _syncPostToBackend();
     if (_ready) _tickTimeOfDay(dt);
     if (_ready && dt > 0) {
@@ -1240,6 +1240,26 @@ class SnakeGame extends Engine3D {
       }
     }
     super.update(dt);
+  }
+
+  /// Замер частоты кадров на устройстве: `--dart-define=SNAKE_FPS_LOG=true`
+  /// — раз в 2 с в журнал (adb logcat -s flutter) уходят кадры в секунду,
+  /// путь (видеокарта/процессор) и высота кадра. Для сравнения путей на
+  /// слабых телефонах; в обычной сборке выключено и ничего не стоит.
+  static const bool _kFpsLog = bool.fromEnvironment('SNAKE_FPS_LOG');
+  int _fpsFrames = 0;
+  double _fpsTime = 0;
+  void _logFps(double dt) {
+    if (demo) return;
+    _fpsFrames++;
+    _fpsTime += dt;
+    if (_fpsTime < 2) return;
+    final r = renderer3d;
+    debugPrint('[snake/fps] ${(_fpsFrames / _fpsTime).toStringAsFixed(1)} к/с '
+        'путь=${r.usesGpu ? 'видеокарта' : 'процессор'} '
+        'вид=${view.value.name} поле=$classicSize');
+    _fpsFrames = 0;
+    _fpsTime = 0;
   }
 
   /// Демо-цикл. С ареной (карточки видов) — автопилот по петле + ракурс сцены.
