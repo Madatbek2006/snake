@@ -66,14 +66,15 @@ void main() {
       expect(g.nextDirForTest, east);
     });
 
-    test('руль отменяет очередь свайпов', () {
+    test('два «налево» за один шаг — петля через клетку, не разворот', () {
       final g = game()
-        ..steer(east)
-        ..steer(south)
-        ..turnLeft(); // от «восток» налево — север
+        ..turnLeft()
+        ..turnLeft();
       g.stepForTest();
-      expect(g.dirForTest, north);
-      expect(g.nextDirForTest, north);
+      expect(g.dirForTest, west);
+      g.stepForTest();
+      expect(g.dirForTest, south);
+      expect(g.gameOver.value, isFalse);
     });
 
     test('на паузе свайпы не действуют', () {
@@ -132,6 +133,24 @@ void main() {
       return g;
     }
 
+    // Как в игре: под слоем управления — вид движка со СВОИМИ тапом и
+    // щипком. Без него проверки не видели главного: в «споре жестов» тап
+    // отдавался лишь через 0,1 с, а свайп целиком забирал щипок — в игре
+    // змейка на свайп не поворачивала, а проверки были зелёные.
+    Widget engineBelow(Widget controls) => Stack(children: [
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (_) {},
+              onTapUp: (_) {},
+              onScaleStart: (_) {},
+              onScaleUpdate: (_) {},
+              onScaleEnd: (_) {},
+            ),
+          ),
+          Positioned.fill(child: controls),
+        ]);
+
     Future<void> host(WidgetTester t, SnakeGame g, ControlScheme scheme) =>
         t.pumpWidget(
           MaterialApp(
@@ -141,13 +160,44 @@ void main() {
                 child: SizedBox(
                   width: 800,
                   height: 400,
-                  child: ControlLayer(
-                      game: g, controls: ValueNotifier(scheme)),
+                  child: engineBelow(ControlLayer(
+                      game: g, controls: ValueNotifier(scheme))),
                 ),
               ),
             ),
           ),
         );
+
+    testWidgets('поворот — в миг касания, не дожидаясь отпускания', (t) async {
+      // Змейка шагает раз в 0,09–0,2 с: опоздать на 0,1 с — опоздать на
+      // клетку. Палец ещё на экране — поворот уже принят.
+      for (final scheme in [ControlScheme.halves, ControlScheme.head]) {
+        final g = placed(SnakeView.map, dir: east);
+        await host(t, g, scheme);
+        final p = await t.startGesture(
+            scheme == ControlScheme.halves
+                ? const Offset(100, 200)
+                : g.headOnScreen()! + const Offset(0, -90));
+        expect(g.nextDirForTest, north, reason: '$scheme: поворот опоздал');
+        await p.up();
+      }
+    });
+
+    testWidgets('два больших пальца по очереди — два поворота', (t) async {
+      // Левый палец ещё не отпущен, а правый уже нажал: оба поворота.
+      final g = placed(SnakeView.thirdPerson);
+      await host(t, g, ControlScheme.halves);
+      final left = await t.startGesture(const Offset(100, 200), pointer: 1);
+      final right = await t.startGesture(const Offset(700, 200), pointer: 2);
+      await left.up();
+      await right.up();
+      expect(g.nextDirForTest, west, reason: 'первый — налево');
+      g.stepForTest();
+      expect(g.dirForTest, west);
+      // Второй встал в очередь: направо от запада — север.
+      g.stepForTest();
+      expect(g.dirForTest, north, reason: 'второй палец потерялся');
+    });
 
     testWidgets('тап у головы на карте: выше — север, ниже — юг', (t) async {
       final g = placed(SnakeView.map, dir: east);
@@ -281,7 +331,9 @@ void main() {
           body: Align(
             alignment: Alignment.topLeft,
             child: SizedBox(
-                width: 800, height: 400, child: ControlLayer(game: g)),
+                width: 800,
+                height: 400,
+                child: engineBelow(ControlLayer(game: g))),
           ),
         ),
       ));

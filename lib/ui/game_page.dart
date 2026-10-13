@@ -51,7 +51,10 @@ class _GamePageState extends State<GamePage> {
   @override
   Widget build(BuildContext context) {
     final k = context.ui.s;
-    return Scaffold(
+    return PauseOnBack(
+      game: _game,
+      live: !_showTutorial,
+      child: Scaffold(
       backgroundColor: kBg,
       body: Stack(
         children: [
@@ -157,6 +160,7 @@ class _GamePageState extends State<GamePage> {
             ),
         ],
       ),
+    ),
     );
   }
 }
@@ -200,6 +204,45 @@ bool get _desktop => switch (defaultTargetPlatform) {
       _ => false,
     };
 
+/// «Назад» посреди партии — пауза, а не выход: системная кнопка, жест с
+/// края экрана и «домой» в углу (он тоже зовёт «назад»). Живой игрок легко
+/// попадает в них случайно — пальцем у края или тапом по левой половине — и
+/// терял партию без вопроса. С паузы, после проигрыша или победы «назад»
+/// уводит в меню как обычно.
+class PauseOnBack extends StatelessWidget {
+  const PauseOnBack({
+    super.key,
+    required this.game,
+    required this.child,
+    this.live = true,
+  });
+  final SnakeGame game;
+  final Widget child;
+
+  /// Партия идёт (не обучалка): только тогда «назад» — пауза.
+  final bool live;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge(
+            [game.pausedListenable, game.gameOver, game.won]),
+        builder: (context, child) {
+          final playing = live &&
+              !game.paused &&
+              !game.gameOver.value &&
+              !game.won.value;
+          return PopScope(
+            canPop: !playing,
+            onPopInvokedWithResult: (didPop, _) {
+              if (!didPop) game.paused = true;
+            },
+            child: child!,
+          );
+        },
+        child: child,
+      );
+}
+
 /// Слой управления под интерфейсом партии — по способу из настроек
 /// ([ControlScheme]):
 ///   • половины — тап слева/справа, поворот от себя (как руль);
@@ -224,28 +267,48 @@ class ControlLayer extends StatefulWidget {
 }
 
 class _ControlLayerState extends State<ControlLayer> {
+  // ВСЁ — СЫРЫМИ КАСАНИЯМИ (Listener), не жестами. Под слоем лежит вид
+  // движка со своими тапом и щипком, и в «споре жестов» тап отдавался лишь
+  // через 0,1 с (для змейки — клетка опоздания), а свайп целиком забирал
+  // щипок: змейка на свайп не поворачивала вовсе. Сырое касание спора не
+  // знает: срабатывает в миг касания, и каждый палец — свой (два больших
+  // пальца по очереди — два поворота).
+
+  /// Палец, который ведёт свайп, и откуда считать его следующий поворот.
+  int? _swipePointer;
   Offset? _from;
 
-  void _halves(TapDownDetails d) {
-    if (!widget.enabled) return;
+  void _halves(PointerDownEvent e) {
     final w = context.size?.width ?? MediaQuery.sizeOf(context).width;
-    if (d.localPosition.dx < w / 2) {
+    if (e.localPosition.dx < w / 2) {
       widget.game.turnLeft();
     } else {
       widget.game.turnRight();
     }
   }
 
-  void _pan(Offset at) {
+  void _swipeDown(PointerDownEvent e) {
+    if (_swipePointer != null) return; // свайп ведёт один палец
+    _swipePointer = e.pointer;
+    _from = e.localPosition;
+  }
+
+  void _swipeMove(PointerMoveEvent e) {
     final from = _from;
-    if (from == null || !widget.enabled) return;
-    final d = at - from;
+    if (e.pointer != _swipePointer || from == null) return;
+    final d = e.localPosition - from;
     // Порог — чтобы дрожь пальца не считалась свайпом.
     if (d.distance < 22 * context.ui.s) return;
     widget.game.steerScreen(d);
     // Дальше считаем от этой точки: палец, ведущий «углом», даст и второй
     // поворот.
-    _from = at;
+    _from = e.localPosition;
+  }
+
+  void _swipeEnd(PointerEvent e) {
+    if (e.pointer != _swipePointer) return;
+    _swipePointer = null;
+    _from = null;
   }
 
   @override
@@ -253,23 +316,28 @@ class _ControlLayerState extends State<ControlLayer> {
         listenable: Listenable.merge([widget.controls, widget.game.view]),
         builder: (context, _) {
           final view = widget.game.view.value;
+          bool on() => widget.enabled;
           return switch (widget.controls.value) {
-            ControlScheme.halves => GestureDetector(
+            ControlScheme.halves => Listener(
                 behavior: HitTestBehavior.translucent,
-                onTapDown: _halves,
-              ),
-            ControlScheme.head => GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onTapDown: (d) {
-                  if (widget.enabled) widget.game.tapBeside(d.localPosition);
+                onPointerDown: (e) {
+                  if (on()) _halves(e);
                 },
               ),
-            ControlScheme.swipe => GestureDetector(
+            ControlScheme.head => Listener(
                 behavior: HitTestBehavior.translucent,
-                onPanStart: (d) => _from = d.localPosition,
-                onPanUpdate: (d) => _pan(d.localPosition),
-                onPanEnd: (_) => _from = null,
-                onPanCancel: () => _from = null,
+                onPointerDown: (e) {
+                  if (on()) widget.game.tapBeside(e.localPosition);
+                },
+              ),
+            ControlScheme.swipe => Listener(
+                behavior: HitTestBehavior.translucent,
+                onPointerDown: (e) {
+                  if (on()) _swipeDown(e);
+                },
+                onPointerMove: _swipeMove,
+                onPointerUp: _swipeEnd,
+                onPointerCancel: _swipeEnd,
               ),
             ControlScheme.buttons => _Buttons(
                 game: widget.game,
@@ -300,6 +368,9 @@ class _Joystick extends StatefulWidget {
 class _JoystickState extends State<_Joystick> {
   Offset? _base, _knob;
 
+  /// Палец джойстика: второй палец его не перехватывает.
+  int? _pointer;
+
   /// Последняя сторона, отданная игре: пока палец в той же стороне, игру
   /// не дёргаем.
   Offset? _sent;
@@ -320,7 +391,10 @@ class _JoystickState extends State<_Joystick> {
     widget.game.steerScreen(side);
   }
 
-  void _end() => setState(() => _base = _knob = _sent = null);
+  void _end() => setState(() {
+        _base = _knob = _sent = null;
+        _pointer = null;
+      });
 
   @override
   Widget build(BuildContext context) {
@@ -329,13 +403,23 @@ class _JoystickState extends State<_Joystick> {
     final base = _base, knob = _knob;
     return Listener(
       behavior: HitTestBehavior.translucent,
-      onPointerDown: (e) => setState(() {
-        _base = _knob = e.localPosition;
-        _sent = null;
-      }),
-      onPointerMove: (e) => _move(e.localPosition, r),
-      onPointerUp: (_) => _end(),
-      onPointerCancel: (_) => _end(),
+      onPointerDown: (e) {
+        if (_pointer != null) return;
+        setState(() {
+          _pointer = e.pointer;
+          _base = _knob = e.localPosition;
+          _sent = null;
+        });
+      },
+      onPointerMove: (e) {
+        if (e.pointer == _pointer) _move(e.localPosition, r);
+      },
+      onPointerUp: (e) {
+        if (e.pointer == _pointer) _end();
+      },
+      onPointerCancel: (e) {
+        if (e.pointer == _pointer) _end();
+      },
       child: Stack(children: [
         if (base != null && knob != null) ...[
           Positioned(
