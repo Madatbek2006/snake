@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:typed_data' show Uint32List;
+import 'dart:typed_data' show Float32List, Uint32List;
 import 'dart:ui' show Color, FilterQuality, Offset;
 
 import 'package:flutter/foundation.dart'
@@ -9,6 +9,7 @@ import 'package:flutter/services.dart'
     show LogicalKeyboardKey, KeyEvent, KeyDownEvent;
 import 'package:flutter/widgets.dart' show KeyEventResult;
 import 'package:tiny3d/audio/audio3d.dart';
+import 'package:tiny3d/audio/haptics.dart' show HapticKind;
 import 'package:tiny3d/build/material.dart';
 import 'package:tiny3d/build/object3d.dart';
 import 'package:tiny3d/build/scene_builder.dart';
@@ -41,6 +42,7 @@ import 'season.dart';
 import 'season_weather.dart';
 import 'snake_geometry.dart';
 import 'time_of_day.dart';
+import 'wall_contact.dart';
 
 /// ============================================================================
 /// SNAKE 3D — классическая «змейка», построенная поверх движка tiny3d
@@ -72,6 +74,18 @@ final Map<LogicalKeyboardKey, Cell> _kKeyDirs = {
   LogicalKeyboardKey.keyD: const Cell(1, 0),
 };
 
+/// Обо что ударилась змейка.
+enum CrashKind {
+  /// Край поля: кусты, валуны, брёвна кромки (у уровней — стены).
+  wall,
+
+  /// Камень или дерево уровня.
+  obstacle,
+
+  /// Собственное тело.
+  self,
+}
+
 class SnakeGame extends Engine3D {
   SnakeGame({
     SnakeSkin? skin,
@@ -82,8 +96,11 @@ class SnakeGame extends Engine3D {
     this.demoArena = false,
     this.classicSize = 15,
     this.waitForStart = false,
+    int initialBest = 0,
     int? randomSeed,
   })  : skin = skin ?? kSnakeSkins.first,
+        best = ValueNotifier<int>(initialBest),
+        _roundBest = initialBest,
         _initialView = view,
         _demoView = demoView,
         _rnd = math.Random(randomSeed),
@@ -480,8 +497,22 @@ class SnakeGame extends Engine3D {
 
   bool get _isMap => view.value == SnakeView.map;
 
-  /// Рекорд за сессию.
-  final ValueNotifier<int> best = ValueNotifier<int>(0);
+  /// Рекорд: начальный — сохранённый (`initialBest`), дальше растёт со
+  /// счётом.
+  final ValueNotifier<int> best;
+
+  /// Рекорд на начало партии: побит ли он — решает [newRecord].
+  int _roundBest;
+
+  /// Партия побила рекорд, бывший до её начала.
+  bool get newRecord => score.value > _roundBest;
+
+  /// Рекорд, бывший до начала партии.
+  int get roundBest => _roundBest;
+
+  /// Удар: обо что — в миг, когда нос КОСНУЛСЯ препятствия (позже
+  /// [gameOver]: голова сперва доезжает). null — удара не было.
+  final ValueNotifier<CrashKind?> crash = ValueNotifier<CrashKind?>(null);
 
   // ── Змейка ──────────────────────────────────────────────────────────────────
   /// Клетки тела, index 0 — голова. Хранит целочисленные координаты сетки.
@@ -752,6 +783,13 @@ class SnakeGame extends Engine3D {
     final island = level == null
         ? await loadSeasonalIsland(_gw, _season = SeasonClock.current())
         : null;
+    // Кромка поля — то, во что врезается нос (см. [_wallLunge]).
+    _wallMeshes = [
+      for (final p in island ?? const <GlbPart>[])
+        if ((p.materialName ?? '').contains('border') ||
+            (p.materialName ?? '').contains('near'))
+          p.mesh.gpuData,
+    ];
     return ArenaBuilder(_geo, level, classicIsland: island).build();
   }
 
@@ -941,6 +979,14 @@ class SnakeGame extends Engine3D {
     _stepAcc = 0;
     _stepInterval = 0.20;
     score.value = 0;
+    _roundBest = best.value;
+    crash.value = null;
+    _deathKind = null;
+    _deathAge = 0;
+    final dz = _dizzy;
+    _dizzy = null;
+    _dizzyAt = null;
+    dz?.stop();
     gameOver.value = false;
     paused = false;
     won.value = false;
@@ -1314,6 +1360,8 @@ class SnakeGame extends Engine3D {
       _advanceWaves(dt);
       // Частицы стареют только в живой игре (на паузе брызги замирают).
       _fx.update(dt, camera3d.eye);
+    } else if (gameOver.value) {
+      _advanceDeath(dt);
     }
 
     _updateCamera(dt);
@@ -1347,19 +1395,18 @@ class SnakeGame extends Engine3D {
     final nz = head.z + _dir.z;
 
     // Удар в стену: за сеткой ИЛИ вне формы поля (стены стоят по её контуру).
-    // Доезд маленький — стена у самой границы клетки.
     if (nx < 0 ||
         nx >= _gw ||
         nz < 0 ||
         nz >= _gh ||
         !_playable.contains(_key(nx, nz))) {
-      _dieLunge(nx, nz, 0.12);
+      _dieLunge(nx, nz, _wallLunge(), CrashKind.wall);
       return;
     }
     // Удар в препятствие уровня (камень/дерево в ЦЕНТРЕ соседней клетки):
     // доезд глубже, чтобы нос дотянулся до камня.
     if (_obstacles.contains(_key(nx, nz))) {
-      _dieLunge(nx, nz, 0.35);
+      _dieLunge(nx, nz, 0.35, CrashKind.obstacle);
       return;
     }
     final newHead = Cell(nx, nz);
@@ -1369,7 +1416,7 @@ class SnakeGame extends Engine3D {
     for (var i = 0; i < _body.length; i++) {
       if (i == _body.length - 1 && !eating) continue;
       if (_body[i] == newHead) {
-        _dieLunge(nx, nz, 0.4);
+        _dieLunge(nx, nz, 0.4, CrashKind.self);
         return;
       }
     }
@@ -1386,7 +1433,7 @@ class SnakeGame extends Engine3D {
       _fx.burst(fxPos,
           count: 26, speed: 3.0, spread: 1.4, life: 0.55, size: 0.22,
           gravity: -7);
-      _audio.playAt('sfx/eat.wav', fxPos, maxDistance: 60);
+      _audio.playAt(Sfx.eat, fxPos, maxDistance: 60);
       // Ускоряемся с ростом, но только до 4-го яблока — дальше скорость
       // фиксируется (счётчик разгона ограничен четвёркой).
       final speedSteps = math.min(score.value, 4);
@@ -1409,17 +1456,131 @@ class SnakeGame extends Engine3D {
   /// пути [t], так что нос КАСАЕТСЯ того, обо что ударился. Раньше змейка
   /// замирала на целую клетку раньше препятствия (проверка делается ДО входа
   /// в клетку), и казалось, что игра закончилась «ни обо что».
-  void _dieLunge(int nx, int nz, double t) {
+  ///
+  /// Доезд не мгновенный: голова едет дальше с прежней скоростью, касается,
+  /// и тогда — удар ([crash], звук, вибрация) и отскок назад.
+  void _dieLunge(int nx, int nz, double t, CrashKind kind) {
     // _prevBody уже снят в начале шага — двигаем всё тело в роковую позицию
     // (голова может быть и за границей сетки — для рендера это не проблема).
     _body.insert(0, Cell(nx, nz));
     _body.removeLast();
     _deathT = t;
+    _deathKind = kind;
+    _deathAge = 0;
     gameOver.value = true;
   }
 
   /// Глубина «доезда» при смерти (доля пути до роковой клетки).
   double _deathT = 1.0;
+
+  /// Обо что смерть (до касания [crash] ещё null).
+  CrashKind? _deathKind;
+
+  /// Секунд с начала доезда.
+  double _deathAge = 0;
+
+  /// Отскок после удара: на сколько клеток назад и за сколько секунд.
+  static const double _recoil = 0.16;
+  static const double _recoilTime = 0.14;
+
+  /// Сколько секунд голова едет до касания.
+  double get _lungeTime => _deathT * _stepInterval;
+
+  /// Доля пути до роковой клетки, где голова СЕЙЧАС: едет → касается →
+  /// отскакивает и замирает.
+  double get _deathShown {
+    final travel = _lungeTime;
+    if (_deathAge < travel) return travel <= 0 ? _deathT : _deathAge / travel * _deathT;
+    final u = ((_deathAge - travel) / _recoilTime).clamp(0.0, 1.0);
+    return _deathT - _recoil * (1 - (1 - u) * (1 - u));
+  }
+
+  /// Звёздочки звенят чуть позже удара — после «бума».
+  static const double _dizzyDelay = 0.22;
+  SpatialVoice? _dizzy;
+  double? _dizzyAt;
+
+  void _advanceDeath(double dt) {
+    final kind = _deathKind;
+    if (kind == null || !dt.isFinite) return;
+    _deathAge += dt;
+    if (crash.value == null && _deathAge >= _lungeTime) {
+      crash.value = kind;
+      _audio.playFlat(Sfx.crash);
+      gHaptics.pulse(HapticKind.heavy);
+      _dizzyAt = _deathAge + _dizzyDelay;
+    }
+    final at = _dizzyAt;
+    if (at != null && _deathAge >= at) {
+      _dizzyAt = null;
+      _audio.playFlat(Sfx.dizzy).then((v) {
+        // Новая партия началась, пока звук заводился, — гасим сразу.
+        if (crash.value == null) {
+          v?.stop();
+        } else {
+          _dizzy = v;
+        }
+      });
+    }
+  }
+
+  /// Ушли с экрана посреди звона звёздочек — звон обрывается с ними.
+  @override
+  void onRemove() {
+    _dizzyAt = null;
+    _dizzy?.stop();
+    _dizzy = null;
+    super.onRemove();
+  }
+
+  /// Сетки кромки поля (кусты, валуны, брёвна) — по ним меряется доезд.
+  List<Float32List> _wallMeshes = const [];
+
+  /// Доезд до кромки поля: ровно до первого касания носом, чуть вдавливаясь
+  /// (удар СИЛЬНЫЙ). Кромка стоит за краем поля на разном удалении — у
+  /// каждого куста своё, поэтому меряется по геометрии, а не числом.
+  ///
+  /// У уровней стены — коробки по контуру поля, им хватает прежнего числа.
+  double _wallLunge() {
+    if (level != null || _wallMeshes.isEmpty) return 0.12;
+    final from = _cellToWorld(_prevBody.first, 0);
+    final dir = Vector3(_dir.x.toDouble(), 0, _dir.z.toDouble());
+    final (halfW, height) = _headSize;
+    // Дальше всего кромка у огромного поля: 1.36 клетки (замер по всем
+    // клеткам края всех размеров — от 0.63 до 1.36, просветов нет нигде).
+    const maxCells = 1.6;
+    final d = headClearance(_wallMeshes, from, dir,
+        halfWidth: halfW, height: height, maxDist: maxCells * _cell);
+    // Пусто (просвет в кромке) — едет, сколько позволено: остановиться в
+    // пустоте значило бы снова умереть «ни обо что».
+    if (d == null) return maxCells;
+    return (d / _cell + _press).clamp(0.25, maxCells);
+  }
+
+  /// Полуширина и высота головы в мире.
+  (double, double) get _headSize {
+    final head = kUseRobotModel ? gSnakeModel?.head : null;
+    if (head == null) return (0.45, 0.9);
+    return (
+      (head.boundsMax.x - head.boundsMin.x) * _robotScale / 2,
+      (head.boundsMax.y - head.boundsMin.y) * _robotScale,
+    );
+  }
+
+  @visibleForTesting
+  (double, double) get headSizeForTest => _headSize;
+
+  @visibleForTesting
+  Vector3 get headWorldForTest => _headWorld();
+
+  /// На сколько клеток нос вдавливается в куст при ударе.
+  static const double _press = 0.05;
+
+  @visibleForTesting
+  double get deathTForTest => _deathT;
+
+  @visibleForTesting
+  double get deathShownForTest => _deathShown;
 
   // ── Камера (1-е / 3-е лицо) ──────────────────────────────────────────────────
 
@@ -1433,7 +1594,7 @@ class SnakeGame extends Engine3D {
         : cur;
     // При смерти — частичный «доезд» до роковой клетки (нос касается
     // препятствия); при паузе/победе — полный кадр; иначе — ход шага.
-    final t = gameOver.value ? _deathT : (_frozen ? 1.0 : _stepT);
+    final t = gameOver.value ? _deathShown : (_frozen ? 1.0 : _stepT);
     return prev + (cur - prev) * t;
   }
 
@@ -2236,7 +2397,7 @@ class SnakeGame extends Engine3D {
   List<Vector3> _spinePoints() {
     // При смерти — частичный «доезд» до роковой клетки (нос касается
     // препятствия); при паузе/победе — полный кадр; иначе — ход шага.
-    final t = gameOver.value ? _deathT : (_frozen ? 1.0 : _stepT);
+    final t = gameOver.value ? _deathShown : (_frozen ? 1.0 : _stepT);
     final n = _body.length;
     final pts = <Vector3>[];
     for (var i = 0; i < n; i++) {

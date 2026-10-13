@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tiny3d/settings/feedback_settings.dart';
 
 import '../game/season.dart';
 import '../game/time_of_day.dart';
@@ -95,6 +96,28 @@ final Set<ControlScheme> gTutorialSeen = {};
 
 bool tutorialSeen(ControlScheme s) => gTutorialSeen.contains(s);
 
+/// Звук и вибрация — одним переключателем (вибрация следует за звуком, см.
+/// [FeedbackSettings.haptics]).
+final ValueNotifier<bool> gSound = ValueNotifier<bool>(true)
+  ..addListener(_applySound);
+
+void _applySound() => FeedbackSettings.shared.sound = gSound.value;
+
+/// Рекорды классики — свой на каждый размер поля: на малом поле длинную
+/// змейку не вырастить, и общий рекорд большого поля там был бы недостижим.
+final Map<int, int> gBest = {};
+
+/// Рекорд поля [cells]×[cells] (0 — ещё не играли).
+int bestFor(int cells) => gBest[cells] ?? 0;
+
+/// Записать счёт [score] партии на поле [cells]; true — это новый рекорд.
+bool recordScore(int cells, int score) {
+  if (score <= bestFor(cells)) return false;
+  gBest[cells] = score;
+  _prefs?.setInt('$_kPrefBestPrefix$cells', score);
+  return true;
+}
+
 /// Индекс пункта «Свой цвет» (сразу после всех пресетов).
 final int kCustomIndex = kSnakeSkins.length;
 
@@ -138,6 +161,10 @@ const String _kPrefControls = 'controls';
 const String _kPrefClassicSize = 'classicSize';
 const String _kPrefTimeOfDay = 'timeOfDay';
 const String _kPrefSeason = 'season';
+const String _kPrefSound = 'sound';
+/// Рекорд поля — ключом «best_15»: размер в имени, а не в одном списке, —
+/// новый размер поля не сдвинет чужие рекорды.
+const String _kPrefBestPrefix = 'best_';
 
 /// Загружает сохранённые настройки и подписывает автосохранение на изменения.
 /// Вызывается один раз в [main] (в фоне — не блокирует первый кадр).
@@ -199,6 +226,13 @@ Future<void> loadSettings() async {
       // Старый номер — по нынешнему порядку: так он и показывался последним.
       gControls.value = ControlScheme.values[cm];
     }
+    final snd = _read(() => p.getBool(_kPrefSound));
+    if (snd != null) gSound.value = snd;
+    gBest.clear();
+    for (final (cells, _) in kClassicSizes) {
+      final b = _read(() => p.getInt('$_kPrefBestPrefix$cells'));
+      if (b != null && b > 0) gBest[cells] = b;
+    }
     gTutorialSeen.clear();
     final byName = ControlScheme.values.asNameMap();
     for (final n in _read(() => p.getStringList(_kPrefTutorialFor)) ??
@@ -226,6 +260,7 @@ List<ValueNotifier<Object>> get _autosaved => [
       gTimeOfDay,
       gSeason,
       gControls,
+      gSound,
     ];
 
 /// Автосохранение при любом изменении выбора/цвета/вида/размера поля.
@@ -269,6 +304,7 @@ void _save() {
   p.setInt(_kPrefTimeOfDay, gTimeOfDay.value);
   p.setInt(_kPrefSeason, gSeason.value);
   p.setString(_kPrefControlsName, gControls.value.name);
+  p.setBool(_kPrefSound, gSound.value);
   p.remove(_kPrefControls);
 }
 

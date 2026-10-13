@@ -177,6 +177,38 @@ class SettingsPage extends StatelessWidget {
             ),
           ),
         );
+    // Звук и вибрация — одним выбором: выключающий звук почти всегда хочет
+    // тишины и от телефона.
+    final sound = CartoonPanel(
+      title: 'Звук',
+      ribbon: Tone.green,
+      child: ValueListenableBuilder<bool>(
+        valueListenable: gSound,
+        builder: (context, on, _) => Row(
+          children: [
+            Expanded(
+              child: ChoiceTile(
+                icon: Icons.volume_up_rounded,
+                label: 'Включён',
+                caption: 'и вибрация',
+                selected: on,
+                onTap: () => gSound.value = true,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: ChoiceTile(
+                icon: Icons.volume_off_rounded,
+                label: 'Выключен',
+                caption: 'тишина',
+                selected: !on,
+                onTap: () => gSound.value = false,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
     final size =
         CartoonPanel(
           title: 'Размер поля',
@@ -366,6 +398,8 @@ class SettingsPage extends StatelessWidget {
                         camera,
                         SizedBox(height: 18 * k),
                         controls,
+                        SizedBox(height: 18 * k),
+                        sound,
                       ]),
                     ),
                     SizedBox(width: 20 * k),
@@ -394,6 +428,8 @@ class SettingsPage extends StatelessWidget {
                 season,
                 SizedBox(height: 18 * k),
                 color,
+                SizedBox(height: 18 * k),
+                sound,
               ],
             ],
           ),

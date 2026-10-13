@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tiny3d/settings/feedback_settings.dart';
 import 'package:snake/models/controls.dart';
 import 'package:snake/models/snake_view.dart';
 import 'package:snake/state/settings_store.dart';
@@ -36,6 +37,8 @@ void main() {
     gClassicSize.value = 15;
     gControls.value = ControlScheme.halves;
     gTutorialSeen.clear();
+    gSound.value = true;
+    gBest.clear();
   });
 
   test('целые настройки читаются', () async {
@@ -210,6 +213,59 @@ void main() {
       SharedPreferences.setMockInitialValues({'tutorialSeen': true});
       await loadSettings();
       expect(gTutorialSeen, {ControlScheme.halves});
+    });
+  });
+
+  group('звук и рекорды', () {
+    test('звук: выключенный сохраняется, читается и глушит отдачу', () async {
+      SharedPreferences.setMockInitialValues({});
+      await loadSettings();
+      gSound.value = false;
+      expect(FeedbackSettings.shared.sound, isFalse,
+          reason: 'переключатель не дошёл до звука движка');
+      expect(FeedbackSettings.shared.hapticsOn, isFalse,
+          reason: 'вибрация не следует за звуком');
+      final p = await SharedPreferences.getInstance();
+      expect(p.getBool('sound'), isFalse);
+
+      SharedPreferences.resetStatic();
+      disableAutosaveForTest();
+      gSound.value = true;
+      SharedPreferences.setMockInitialValues({'sound': false});
+      await loadSettings();
+      expect(gSound.value, isFalse);
+      expect(FeedbackSettings.shared.sound, isFalse);
+      gSound.value = true;
+      expect(FeedbackSettings.shared.sound, isTrue);
+    });
+
+    test('рекорд — свой у каждого поля и переживает перезапуск', () async {
+      SharedPreferences.setMockInitialValues({
+        'best_15': 7,
+        'best_11': 'было целым, стало строкой',
+        'best_21': -3,
+      });
+      await loadSettings();
+      expect(bestFor(15), 7);
+      expect(bestFor(11), 0, reason: 'испорченный рекорд принят');
+      expect(bestFor(21), 0, reason: 'отрицательный рекорд принят');
+
+      expect(recordScore(15, 7), isFalse, reason: 'ничья — не рекорд');
+      expect(recordScore(15, 5), isFalse);
+      expect(bestFor(15), 7, reason: 'меньший счёт затёр рекорд');
+      expect(recordScore(15, 9), isTrue);
+      expect(bestFor(15), 9);
+      expect(bestFor(27), 0, reason: 'рекорд одного поля ушёл другому');
+      final p = await SharedPreferences.getInstance();
+      expect(p.getInt('best_15'), 9, reason: 'рекорд не сохранён');
+
+      // Перезапуск: рекорд читается из хранилища.
+      gBest.clear();
+      SharedPreferences.resetStatic();
+      disableAutosaveForTest();
+      SharedPreferences.setMockInitialValues({'best_15': 9});
+      await loadSettings();
+      expect(bestFor(15), 9);
     });
   });
 }

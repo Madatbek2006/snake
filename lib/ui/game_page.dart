@@ -4,11 +4,13 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart'
     show ValueListenable, defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:tiny3d/engine/engine_view.dart';
 
 import '../game/snake_game.dart';
 import '../models/controls.dart';
 import '../models/snake_view.dart';
+import '../state/audio_store.dart';
 import '../state/settings_store.dart';
 import '../theme.dart';
 import 'control_tutorial.dart';
@@ -30,6 +32,7 @@ class _GamePageState extends State<GamePage> {
     view: gView.value,
     classicSize: gClassicSize.value,
     waitForStart: true,
+    initialBest: bestFor(gClassicSize.value),
   );
 
   // Способ управления, с которым началась партия: под него — обучалка.
@@ -44,6 +47,28 @@ class _GamePageState extends State<GamePage> {
   void initState() {
     super.initState();
     if (_showTutorial) _game.hold = true;
+    _game.waiting.addListener(_onWaiting);
+    _game.pausedListenable.addListener(_onPaused);
+  }
+
+  @override
+  void dispose() {
+    _game.waiting.removeListener(_onWaiting);
+    _game.pausedListenable.removeListener(_onPaused);
+    super.dispose();
+  }
+
+  // Звуки хода партии. Кнопка паузы молчит сама: пауза звучит отсюда, на
+  // любой путь к ней (кнопка, «назад», клавиша).
+  bool _wasWaiting = true;
+  void _onWaiting() {
+    final w = _game.waiting.value;
+    if (_wasWaiting && !w && !_game.gameOver.value) playUi(Sfx.start);
+    _wasWaiting = w;
+  }
+
+  void _onPaused() {
+    if (_game.pausedListenable.value) playUi(Sfx.pause);
   }
 
   void _dismissTutorial() {
@@ -62,7 +87,20 @@ class _GamePageState extends State<GamePage> {
       backgroundColor: kBg,
       body: Stack(
         children: [
-          Positioned.fill(child: Engine3DView(engine: _game)),
+          // Мир и всё, что рисуется поверх него у головы (звёздочки удара),
+          // трясутся вместе.
+          Positioned.fill(
+            child: CrashShake(
+              game: _game,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Engine3DView(engine: _game),
+                  IgnorePointer(child: _CrashFx(game: _game)),
+                ],
+              ),
+            ),
+          ),
 
           // Управление: тап слева/справа — руль, на карте — свайпы.
           // Слой ПОД кнопками HUD (те перехватывают свои области первыми).
@@ -106,6 +144,9 @@ class _GamePageState extends State<GamePage> {
                     tone: Tone.gold,
                     onTap: _game.togglePause,
                     size: 50 * k,
+                    // Ставит паузу — звучит сама пауза (см. _onPaused),
+                    // снимает — обычный щелчок.
+                    sound: p ? Sfx.click : null,
                   ),
                 ),
               ),
@@ -164,7 +205,7 @@ class _GamePageState extends State<GamePage> {
           ValueListenableBuilder<bool>(
             valueListenable: _game.gameOver,
             builder: (context, over, _) =>
-                over ? _GameOverPanel(game: _game) : const SizedBox(),
+                over ? GameOverPanel(game: _game) : const SizedBox(),
           ),
 
           // Победа: поле заполнено целиком.
@@ -831,7 +872,7 @@ class PausePanel extends StatelessWidget {
               onTap: () {},
               // Низкий экран (телефон в альбоме): виды и кнопки рядом —
               // в столбик панель не влезала бы по высоте.
-              child: ui.short
+              child: PopIn(child: ui.short
                   ? CartoonPanel(
                       title: 'ПАУЗА',
                       width: 620,
@@ -863,7 +904,7 @@ class PausePanel extends StatelessWidget {
                           buttons,
                         ],
                       ),
-                    ),
+                    )),
             ),
           ),
         ),
@@ -873,6 +914,9 @@ class PausePanel extends StatelessWidget {
 }
 
 /// Итог партии: счёт крупно и две кнопки. Общий для проигрыша и победы.
+///
+/// Счёт набегает с нуля (на конце — короткий «тык»), побитый рекорд
+/// называется лентой и кубком.
 class _ResultPanel extends StatelessWidget {
   const _ResultPanel({
     required this.game,
@@ -880,6 +924,7 @@ class _ResultPanel extends StatelessWidget {
     required this.ribbon,
     required this.message,
     required this.again,
+    this.record = false,
   });
   final SnakeGame game;
   final String title;
@@ -887,9 +932,13 @@ class _ResultPanel extends StatelessWidget {
   final String message;
   final String again;
 
+  /// Партия побила рекорд поля.
+  final bool record;
+
   @override
   Widget build(BuildContext context) {
     final k = context.ui.s;
+    final score = game.score.value;
     return CartoonPanel(
       title: title,
       ribbon: ribbon,
@@ -902,14 +951,34 @@ class _ResultPanel extends StatelessWidget {
               textAlign: TextAlign.center,
               style: rubik(15 * k, weight: 700, color: kInkMuted)),
           SizedBox(height: 6 * k),
-          ValueListenableBuilder<int>(
-            valueListenable: game.score,
-            builder: (context, s, _) => Text(
-              'Счёт: $s',
-              textAlign: TextAlign.center,
-              style: gameText(34 * k, color: const Color(0xFFFFE27A)),
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (record) ...[
+                _Trophy(size: 34 * k),
+                SizedBox(width: 8 * k),
+              ],
+              TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0, end: score.toDouble()),
+                // Набегает тем дольше, чем больше счёт, но не тянется.
+                duration: Duration(
+                    milliseconds: (score * 45).clamp(0, 700).toInt()),
+                curve: Curves.easeOut,
+                builder: (context, v, _) => Text(
+                  'Счёт: ${v.round()}',
+                  textAlign: TextAlign.center,
+                  style: gameText(34 * k, color: const Color(0xFFFFE27A)),
+                ),
+              ),
+            ],
           ),
+          // Первая партия на поле — рекорд «был ноль», писать это незачем.
+          if (record && game.roundBest > 0)
+            Text(
+              'Прошлый рекорд: ${game.roundBest}',
+              textAlign: TextAlign.center,
+              style: rubik(13 * k, weight: 700, color: kInkMuted),
+            ),
           SizedBox(height: 14 * k),
           Row(
             children: [
@@ -940,14 +1009,98 @@ class _ResultPanel extends StatelessWidget {
       ),
     );
   }
+
 }
 
-class _GameOverPanel extends StatelessWidget {
-  const _GameOverPanel({required this.game});
+/// Кубок рекорда: покачивается.
+class _Trophy extends StatefulWidget {
+  const _Trophy({required this.size});
+  final double size;
+
+  @override
+  State<_Trophy> createState() => _TrophyState();
+}
+
+class _TrophyState extends State<_Trophy> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 900))
+    ..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RotationTransition(
+        turns: Tween(begin: -0.03, end: 0.03)
+            .animate(CurvedAnimation(parent: _c, curve: Curves.easeInOut)),
+        child: Icon(Icons.emoji_events_rounded,
+            size: widget.size,
+            color: const Color(0xFFFFB524),
+            shadows: const [
+              Shadow(color: Color(0xFF6B3A0E), offset: Offset(0, 2)),
+            ]),
+      );
+}
+
+/// Проигрыш. Окно выходит не сразу: сперва игрок ВИДИТ удар — голова
+/// касается куста, экран вздрагивает, над головой кружат звёздочки, — и
+/// только потом, под грустную мелодию (или фанфару рекорда), выпрыгивает
+/// итог.
+class GameOverPanel extends StatefulWidget {
+  const GameOverPanel({super.key, required this.game});
   final SnakeGame game;
+
+  /// Сколько звёздочки кружат одни, до окна.
+  static const Duration afterCrash = Duration(milliseconds: 950);
+
+  /// Если удара не случилось (кадры не идут), окно всё равно выйдет.
+  static const Duration fallback = Duration(milliseconds: 2200);
+
+  @override
+  State<GameOverPanel> createState() => _GameOverPanelState();
+}
+
+class _GameOverPanelState extends State<GameOverPanel> {
+  Timer? _timer;
+  bool _shown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Конец партии — счёт в рекорды поля (сохраняется между запусками).
+    recordScore(widget.game.classicSize, widget.game.score.value);
+    widget.game.crash.addListener(_onCrash);
+    _timer = Timer(GameOverPanel.fallback, _show);
+    _onCrash();
+  }
+
+  void _onCrash() {
+    if (widget.game.crash.value == null || _shown) return;
+    _timer?.cancel();
+    _timer = Timer(GameOverPanel.afterCrash, _show);
+  }
+
+  void _show() {
+    if (!mounted || _shown) return;
+    playUi(widget.game.newRecord ? Sfx.record : Sfx.lose);
+    setState(() => _shown = true);
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    widget.game.crash.removeListener(_onCrash);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (!_shown) return const SizedBox();
+    final game = widget.game;
+    final record = game.newRecord;
     // Панель СНИЗУ, а не по центру: голова змейки в центре кадра (камера следит
     // за ней), и центрированная панель закрывала бы место удара — игрок должен
     // ВИДЕТЬ, обо что ударился.
@@ -955,21 +1108,44 @@ class _GameOverPanel extends StatelessWidget {
       alignment: const Alignment(0, 0.75),
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
-        child: _ResultPanel(
-          game: game,
-          title: 'ИГРА ОКОНЧЕНА',
-          ribbon: Tone.red,
-          message: 'Змейка врезалась!',
-          again: 'Заново',
+        child: PopIn(
+          child: _ResultPanel(
+            game: game,
+            title: record ? 'НОВЫЙ РЕКОРД!' : 'ИГРА ОКОНЧЕНА',
+            ribbon: record ? Tone.gold : Tone.red,
+            message: crashMessage(game.crash.value),
+            again: 'Заново',
+            record: record,
+          ),
         ),
       ),
     );
   }
 }
 
-class _WinPanel extends StatelessWidget {
+/// Что случилось — словами игрока.
+@visibleForTesting
+String crashMessage(CrashKind? kind) => switch (kind) {
+      CrashKind.self => 'Змейка укусила себя!',
+      CrashKind.obstacle => 'Бам! Прямо в камень!',
+      _ => 'Бам! Прямо в кусты!',
+    };
+
+class _WinPanel extends StatefulWidget {
   const _WinPanel({required this.game});
   final SnakeGame game;
+
+  @override
+  State<_WinPanel> createState() => _WinPanelState();
+}
+
+class _WinPanelState extends State<_WinPanel> {
+  @override
+  void initState() {
+    super.initState();
+    recordScore(widget.game.classicSize, widget.game.score.value);
+    playUi(Sfx.record);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -978,14 +1154,283 @@ class _WinPanel extends StatelessWidget {
       alignment: Alignment.center,
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
-        child: _ResultPanel(
-          game: game,
-          title: 'ПОБЕДА!',
-          ribbon: Tone.gold,
-          message: 'Ты заполнил всё поле!',
-          again: 'Ещё раз',
+        child: PopIn(
+          child: _ResultPanel(
+            game: widget.game,
+            title: 'ПОБЕДА!',
+            ribbon: Tone.gold,
+            message: 'Ты заполнил всё поле!',
+            again: 'Ещё раз',
+            record: widget.game.newRecord,
+          ),
         ),
       ),
     );
   }
+}
+
+// ── Удар: тряска, вспышка, звёздочки ─────────────────────────────────────────
+
+/// Экран вздрагивает в миг удара: короткая затухающая тряска с лёгким
+/// приближением (иначе по краям мелькал бы фон под миром).
+class CrashShake extends StatefulWidget {
+  const CrashShake({super.key, required this.game, required this.child});
+  final SnakeGame game;
+  final Widget child;
+
+  @override
+  State<CrashShake> createState() => _CrashShakeState();
+}
+
+class _CrashShakeState extends State<CrashShake> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 420));
+
+  @override
+  void initState() {
+    super.initState();
+    widget.game.crash.addListener(_onCrash);
+  }
+
+  void _onCrash() {
+    if (widget.game.crash.value != null) _c.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    widget.game.crash.removeListener(_onCrash);
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final k = context.ui.s;
+    return AnimatedBuilder(
+      animation: _c,
+      child: widget.child,
+      // Обёртки — ВСЕГДА, и в покое тоже (нулевой сдвиг): сними их после
+      // тряски — и вид движка сменил бы место в дереве, Flutter снял бы его
+      // и поставил заново, а снятие выключает движок насовсем. Так и было:
+      // в миг удара мир исчезал, оставался голый фон.
+      builder: (context, child) {
+        final shaking = _c.isAnimating;
+        final t = _c.value * 0.42;
+        final a = shaking ? 9 * k * math.exp(-t * 9) : 0.0;
+        return Transform.translate(
+          offset: Offset(a * math.sin(t * 70), a * 0.7 * math.cos(t * 53)),
+          child: Transform.scale(
+              scale: shaking ? 1 + 0.03 * math.exp(-t * 9) : 1.0,
+              child: child),
+        );
+      },
+    );
+  }
+}
+
+/// Поверх мира у головы: вспышка и «БАМ!» в миг удара, потом — ретро-
+/// звёздочки, кружащие над головой, пока не начнётся новая партия.
+class _CrashFx extends StatefulWidget {
+  const _CrashFx({required this.game});
+  final SnakeGame game;
+
+  @override
+  State<_CrashFx> createState() => _CrashFxState();
+}
+
+class _CrashFxState extends State<_CrashFx> with SingleTickerProviderStateMixin {
+  late final Ticker _ticker = createTicker(_tick);
+  Duration? _start;
+  double _age = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.game.crash.addListener(_onCrash);
+  }
+
+  void _onCrash() {
+    if (widget.game.crash.value != null) {
+      _start = null;
+      _age = 0;
+      if (!_ticker.isActive) _ticker.start();
+    } else {
+      _ticker.stop();
+      setState(() => _age = 0);
+    }
+  }
+
+  void _tick(Duration now) {
+    final s = _start ??= now;
+    setState(() => _age = (now - s).inMicroseconds / 1e6);
+  }
+
+  @override
+  void dispose() {
+    widget.game.crash.removeListener(_onCrash);
+    _ticker.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final kind = widget.game.crash.value;
+    if (kind == null) return const SizedBox();
+    final head = widget.game.headOnScreen();
+    if (head == null) return const SizedBox();
+    return CustomPaint(
+      painter: CrashPainter(
+        head: head,
+        age: _age,
+        scale: context.ui.s,
+        word: kind == CrashKind.self ? 'ОЙ!' : 'БАМ!',
+      ),
+    );
+  }
+}
+
+/// Рисунок удара (см. [_CrashFx]); открыт для проверок.
+@visibleForTesting
+class CrashPainter extends CustomPainter {
+  CrashPainter({
+    required this.head,
+    required this.age,
+    required this.scale,
+    required this.word,
+  });
+
+  /// Голова на экране.
+  final Offset head;
+
+  /// Секунд с удара.
+  final double age;
+  final double scale;
+  final String word;
+
+  /// Звёздочек на орбите.
+  static const int stars = 5;
+
+  /// Оборотов в секунду.
+  static const double spin = 1.15;
+
+  /// Центр орбиты звёздочек: над головой (у самого верха экрана — не выше
+  /// края, чтобы звёздочки не уходили за экран).
+  Offset get orbitCenter =>
+      Offset(head.dx, math.max(head.dy - 34 * scale, 14 * scale));
+
+  /// Где «БАМ!»: над головой сбоку, а если там нет места (удар о верхний
+  /// край карты) — под головой.
+  Offset wordAt(double age) {
+    final rise = 10 * scale * (age / 0.9).clamp(0.0, 1.0);
+    final above = head.dy - 58 * scale - rise;
+    final y = above > 20 * scale ? above : head.dy + 46 * scale + rise;
+    return Offset(head.dx + 26 * scale, y);
+  }
+
+  /// Где звёздочка [i] сейчас и насколько она «впереди» (0 — сзади, 1 —
+  /// спереди): орбита — эллипс, передние ниже и крупнее.
+  (Offset, double) star(int i) {
+    final a = age * spin * 2 * math.pi + i * 2 * math.pi / stars;
+    final p = orbitCenter +
+        Offset(math.cos(a) * 30 * scale, math.sin(a) * 9 * scale);
+    return (p, (math.sin(a) + 1) / 2);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Вспышка на весь экран — первые доли секунды.
+    final flash = 1 - age / 0.12;
+    if (flash > 0) {
+      canvas.drawRect(Offset.zero & size,
+          Paint()..color = Colors.white.withValues(alpha: 0.28 * flash));
+    }
+    _burst(canvas);
+    // Звёздочки: сначала задние, потом передние.
+    final appear = ((age - 0.06) / 0.18).clamp(0.0, 1.0);
+    if (appear > 0) {
+      final order = List.generate(stars, star)
+        ..sort((a, b) => a.$2.compareTo(b.$2));
+      for (final (p, depth) in order) {
+        final twinkle = 0.85 + 0.15 * math.sin(age * 14 + p.dx);
+        _star(canvas, p, (7 + 4 * depth) * scale * appear * twinkle,
+            0.55 + 0.45 * depth);
+      }
+    }
+    _word(canvas);
+  }
+
+  /// Колючая «звезда удара» у носа: раскрывается и гаснет.
+  void _burst(Canvas canvas) {
+    final u = age / 0.32;
+    if (u >= 1) return;
+    final r = (18 + 30 * Curves.easeOut.transform(u)) * scale;
+    final fade = 1 - u;
+    final path = Path();
+    const spikes = 10;
+    for (var i = 0; i < spikes * 2; i++) {
+      final a = i * math.pi / spikes - math.pi / 2;
+      final rr = i.isEven ? r : r * 0.55;
+      final p = head + Offset(math.cos(a) * rr, math.sin(a) * rr);
+      i == 0 ? path.moveTo(p.dx, p.dy) : path.lineTo(p.dx, p.dy);
+    }
+    path.close();
+    canvas.drawPath(
+        path, Paint()..color = const Color(0xFFFFF4C2).withValues(alpha: fade));
+    canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.5 * scale
+          ..strokeJoin = StrokeJoin.round
+          ..color = const Color(0xFF6B3A0E).withValues(alpha: fade));
+  }
+
+  void _star(Canvas canvas, Offset c, double r, double light) {
+    if (r <= 0.5) return;
+    final path = Path();
+    for (var i = 0; i < 10; i++) {
+      final a = i * math.pi / 5 - math.pi / 2 + age * 3;
+      final rr = i.isEven ? r : r * 0.45;
+      final p = c + Offset(math.cos(a) * rr, math.sin(a) * rr);
+      i == 0 ? path.moveTo(p.dx, p.dy) : path.lineTo(p.dx, p.dy);
+    }
+    path.close();
+    final fill = Color.lerp(const Color(0xFFE0A21A), const Color(0xFFFFE27A), light)!;
+    canvas.drawPath(path, Paint()..color = fill);
+    canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6 * scale
+          ..strokeJoin = StrokeJoin.round
+          ..color = const Color(0xFF6B3A0E));
+  }
+
+  /// «БАМ!» — выпрыгивает над головой сбоку и тает.
+  void _word(Canvas canvas) {
+    final u = age / 0.9;
+    if (u >= 1) return;
+    final pop = Curves.elasticOut.transform((age / 0.35).clamp(0.0, 1.0));
+    final fade = u < 0.7 ? 1.0 : 1 - (u - 0.7) / 0.3;
+    final tp = TextPainter(
+      text: TextSpan(
+          text: word,
+          style: gameText(22 * scale,
+              color: const Color(0xFFFFE27A), outline: const Color(0xFF6B3A0E))),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    canvas.save();
+    final at = wordAt(age);
+    canvas.translate(at.dx, at.dy);
+    canvas.rotate(-0.18);
+    canvas.scale(0.4 + 0.6 * pop);
+    canvas.saveLayer(null, Paint()..color = Colors.white.withValues(alpha: fade));
+    tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
+    canvas.restore();
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(CrashPainter old) =>
+      old.age != age || old.head != head || old.word != word;
 }

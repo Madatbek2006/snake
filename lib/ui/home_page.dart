@@ -136,7 +136,7 @@ final ValueNotifier<bool> _covered = ValueNotifier(false);
 /// выехал (иначе на время анимации окно стояло бы пустым), и возвращается,
 /// как только экран начал уезжать обратно.
 Future<void> _open(BuildContext context, Widget page) async {
-  final route = MaterialPageRoute<void>(builder: (_) => page);
+  final route = BouncyRoute<void>(builder: (_) => page);
   void onStatus(AnimationStatus st) {
     if (st == AnimationStatus.completed) _covered.value = true;
   }

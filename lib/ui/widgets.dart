@@ -7,6 +7,7 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 
 import '../game/season.dart';
 import '../game/time_of_day.dart';
+import '../state/audio_store.dart';
 import '../theme.dart';
 import 'responsive.dart';
 
@@ -49,7 +50,7 @@ const _tones = {
 };
 
 /// Объёмная кнопка: градиент, блик сверху, толстая обводка и бортик снизу.
-/// Нажатие опускает лицо кнопки на бортик — «вдавливается».
+/// Нажатие опускает лицо кнопки на бортик — «вдавливается» — и щёлкает.
 class ChunkyButton extends StatefulWidget {
   const ChunkyButton({
     super.key,
@@ -60,6 +61,7 @@ class ChunkyButton extends StatefulWidget {
     this.height = 56,
     this.width,
     this.fontSize,
+    this.sound = Sfx.click,
   });
   final String label;
   final IconData? icon;
@@ -68,6 +70,9 @@ class ChunkyButton extends StatefulWidget {
   final double height;
   final double? width;
   final double? fontSize;
+
+  /// Звук нажатия; null — кнопка молчит (свой звук играет её действие).
+  final String? sound;
 
   @override
   State<ChunkyButton> createState() => _ChunkyButtonState();
@@ -89,8 +94,16 @@ class _ChunkyButtonState extends State<ChunkyButton> {
         onTapDown: (_) => setState(() => _down = true),
         onTapCancel: () => setState(() => _down = false),
         onTapUp: (_) => setState(() => _down = false),
-        onTap: widget.onTap,
-        child: SizedBox(
+        onTap: () {
+          final snd = widget.sound;
+          if (snd != null) playUi(snd);
+          widget.onTap();
+        },
+        child: AnimatedScale(
+          // Нажатая кнопка чуть сжимается — палец чувствует, что попал.
+          scale: _down ? 0.95 : 1,
+          duration: const Duration(milliseconds: 70),
+          child: SizedBox(
           width: widget.width,
           height: widget.height,
           child: Container(
@@ -176,6 +189,7 @@ class _ChunkyButtonState extends State<ChunkyButton> {
             ),
           ),
         ),
+        ),
       ),
     );
   }
@@ -189,11 +203,13 @@ class ChunkyIconButton extends StatelessWidget {
     required this.onTap,
     this.tone = Tone.blue,
     this.size = 54,
+    this.sound = Sfx.click,
   });
   final IconData icon;
   final VoidCallback onTap;
   final Tone tone;
   final double size;
+  final String? sound;
 
   @override
   Widget build(BuildContext context) => ChunkyButton(
@@ -204,6 +220,7 @@ class ChunkyIconButton extends StatelessWidget {
         height: size,
         width: size,
         fontSize: size * 0.38,
+        sound: sound,
       );
 }
 
@@ -290,6 +307,63 @@ class CartoonPanel extends StatelessWidget {
   }
 }
 
+/// Окно «выпрыгивает»: из маленького с перелётом и пружинкой, как в
+/// мультфильме. Ставится вокруг панели диалога.
+class PopIn extends StatelessWidget {
+  const PopIn({super.key, required this.child, this.delay = Duration.zero});
+  final Widget child;
+
+  /// Пауза перед появлением (окно до неё прозрачно).
+  final Duration delay;
+
+  static const Duration duration = Duration(milliseconds: 520);
+
+  @override
+  Widget build(BuildContext context) {
+    final total = delay + duration;
+    final lead = delay.inMicroseconds / total.inMicroseconds;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: total,
+      builder: (context, v, child) {
+        final t = lead >= 1 ? 1.0 : ((v - lead) / (1 - lead)).clamp(0.0, 1.0);
+        return Opacity(
+          opacity: Curves.easeOut.transform(math.min(1.0, t * 2.5)),
+          child: Transform.scale(
+            scale: 0.55 + 0.45 * Curves.elasticOut.transform(t),
+            child: child,
+          ),
+        );
+      },
+      child: child,
+    );
+  }
+}
+
+/// Переход между экранами: новый экран чуть подрастает и проявляется, а
+/// старый слегка уходит в тень — мягко, без системного «выезда сбоку».
+class BouncyRoute<T> extends PageRouteBuilder<T> {
+  BouncyRoute({required WidgetBuilder builder})
+      : super(
+          transitionDuration: const Duration(milliseconds: 380),
+          reverseTransitionDuration: const Duration(milliseconds: 260),
+          pageBuilder: (context, _, _) => builder(context),
+          transitionsBuilder: (context, a, b, child) {
+            final grow = CurvedAnimation(
+                parent: a,
+                curve: Curves.easeOutBack,
+                reverseCurve: Curves.easeInCubic);
+            return FadeTransition(
+              opacity: CurvedAnimation(parent: a, curve: Curves.easeOut),
+              child: ScaleTransition(
+                scale: Tween(begin: 0.92, end: 1.0).animate(grow),
+                child: child,
+              ),
+            );
+          },
+        );
+}
+
 /// Лента-заголовок: объёмная плашка с надписью (вешается на панель).
 class Ribbon extends StatelessWidget {
   const Ribbon({super.key, required this.text, this.tone = Tone.blue});
@@ -346,7 +420,10 @@ class ChoiceTile extends StatelessWidget {
     final edge = selected ? const Color(0xFF184510) : const Color(0xFFC9A877);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: onTap,
+      onTap: () {
+        playUi(Sfx.click);
+        onTap();
+      },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 120),
         padding: EdgeInsets.fromLTRB(12 * k, 10 * k, 12 * k, 12 * k),
