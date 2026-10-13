@@ -114,7 +114,7 @@ class _Subtitle extends StatelessWidget {
     return FittedBox(
       fit: BoxFit.scaleDown,
       child: Text(
-        'парящий остров  ·  от 1-го и 3-го лица',
+        'парящий остров  ·  вид сзади и вся карта сверху',
         maxLines: 1,
         softWrap: false,
         style: rubik(14 * context.ui.s, weight: 700).copyWith(

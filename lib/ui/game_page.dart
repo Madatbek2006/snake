@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart'
     show ValueListenable, defaultTargetPlatform;
@@ -540,7 +541,10 @@ class _Buttons extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final k = context.ui.s;
-    final b = 60 * k, gap = 6 * k, pad = 18 * k;
+    // На планшете масштаб интерфейса 1.6, и кнопка в 96 точек (~15 мм)
+    // выходила с ладонь, а крестовина — в четверть экрана, налезая на
+    // поле. Палец тот же — кнопке хватает ~12 мм.
+    final b = math.min(60 * k, 76.0), gap = 6 * k, pad = 18 * k;
     if (!map) {
       return Stack(children: [
         Positioned(

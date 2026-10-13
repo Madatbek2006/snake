@@ -476,7 +476,8 @@ class _ButtonsDemo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final b = 60 * k, gap = 6 * k, pad = 18 * k;
+    // Размер — как у настоящих кнопок (game_page.dart, _Buttons).
+    final b = math.min(60 * k, 76.0), gap = 6 * k, pad = 18 * k;
     final keys = map
         ? const [
             (Icons.arrow_upward_rounded, Offset(1, 0)),
