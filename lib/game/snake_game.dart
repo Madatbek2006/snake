@@ -61,6 +61,18 @@ import 'time_of_day.dart';
 /// Движение — дискретное по клеткам с шагом [_stepInterval], но визуально
 /// каждый сегмент ПЛАВНО скользит из прошлой клетки в текущую (интерполяция по
 /// `t`), поэтому змейка не «телепортируется», а ползёт.
+/// Стороны поля для клавиш в виде «карта»: север (−Z) — вверх экрана.
+final Map<LogicalKeyboardKey, Cell> _kKeyDirs = {
+  LogicalKeyboardKey.arrowUp: const Cell(0, -1),
+  LogicalKeyboardKey.keyW: const Cell(0, -1),
+  LogicalKeyboardKey.arrowDown: const Cell(0, 1),
+  LogicalKeyboardKey.keyS: const Cell(0, 1),
+  LogicalKeyboardKey.arrowLeft: const Cell(-1, 0),
+  LogicalKeyboardKey.keyA: const Cell(-1, 0),
+  LogicalKeyboardKey.arrowRight: const Cell(1, 0),
+  LogicalKeyboardKey.keyD: const Cell(1, 0),
+};
+
 class SnakeGame extends Engine3D {
   SnakeGame({
     SnakeSkin? skin,
@@ -461,6 +473,11 @@ class SnakeGame extends Engine3D {
   /// Направление, которое применится на СЛЕДУЮЩЕМ шаге (буфер поворота).
   Cell _nextDir = const Cell(0, -1);
 
+  /// Второй поворот в очереди (только у направлений с экрана, [steer]):
+  /// «вправо и сразу вниз» за один шаг — оба выполнятся по очереди, а не
+  /// второй потеряется.
+  Cell? _queued;
+
   /// Клетка яблока.
   Cell _apple = const Cell(0, 0);
 
@@ -487,6 +504,10 @@ class SnakeGame extends Engine3D {
   /// Текущее направление шага.
   @visibleForTesting
   Cell get dirForTest => _dir;
+
+  /// Направление, которое примет следующий шаг.
+  @visibleForTesting
+  Cell get nextDirForTest => _nextDir;
 
   /// Размер поля (ширина, высота) в клетках.
   @visibleForTesting
@@ -884,6 +905,7 @@ class SnakeGame extends Engine3D {
     _prevBody = List.of(_body);
     _dir = const Cell(0, -1);
     _nextDir = _dir;
+    _queued = null;
     _waves.clear();
     _stepAcc = 0;
     _stepInterval = 0.20;
@@ -918,6 +940,25 @@ class SnakeGame extends Engine3D {
     _camInit = false;
   }
 
+  /// Курс по сторонам поля — для вида «карта», где экран неподвижен и
+  /// «вверх» на экране всегда север (−Z): свайп или стрелка задают, куда
+  /// ползти, а не куда повернуть. Разворот на 180° запрещён, как и у руля.
+  void steer(Cell dir) {
+    if (_frozen) return;
+    if (_nextDir == _dir) {
+      // Поворота в ожидании нет — этот станет следующим шагом.
+      if (dir == _dir || (dir.x == -_dir.x && dir.z == -_dir.z)) return;
+      _nextDir = dir;
+      _queued = null;
+    } else {
+      // Поворот уже ждёт шага — этот встанет за ним.
+      if (dir == _nextDir || (dir.x == -_nextDir.x && dir.z == -_nextDir.z)) {
+        return;
+      }
+      _queued = dir;
+    }
+  }
+
   /// Повороты для экранных кнопок (тач/клик).
   void turnLeft() => _turn(-1);
   void turnRight() => _turn(1);
@@ -947,7 +988,13 @@ class SnakeGame extends Engine3D {
     final result = super.onKeyEvent(event, keysPressed);
     if (event is KeyDownEvent) {
       final k = event.logicalKey;
-      if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.keyA) {
+      // На карте стрелки и WASD — стороны поля (как свайп), в остальных
+      // видах ←/→ и A/D — руль.
+      final abs = _isMap ? _kKeyDirs[k] : null;
+      if (abs != null) {
+        steer(abs);
+      } else if (k == LogicalKeyboardKey.arrowLeft ||
+          k == LogicalKeyboardKey.keyA) {
         _turn(-1);
       } else if (k == LogicalKeyboardKey.arrowRight ||
           k == LogicalKeyboardKey.keyD) {
@@ -978,6 +1025,7 @@ class SnakeGame extends Engine3D {
         : Cell(-_nextDir.z, _nextDir.x);
     if (cand.x == -_dir.x && cand.z == -_dir.z) return; // запрет разворота
     _nextDir = cand;
+    _queued = null; // руль отменяет очередь свайпов
   }
 
   // ── Игровой цикл ────────────────────────────────────────────────────────────
@@ -1151,6 +1199,11 @@ class SnakeGame extends Engine3D {
   void _step() {
     _prevBody = List.of(_body);
     _dir = _nextDir;
+    final q = _queued;
+    if (q != null) {
+      _nextDir = q;
+      _queued = null;
+    }
     final head = _body.first;
     final nx = head.x + _dir.x;
     final nz = head.z + _dir.z;

@@ -7,8 +7,11 @@ import 'responsive.dart';
 import 'widgets.dart';
 
 class ControlTutorial extends StatefulWidget {
-  const ControlTutorial({super.key, required this.onDismiss});
+  const ControlTutorial({super.key, required this.onDismiss, this.swipe = false});
   final VoidCallback onDismiss;
+
+  /// Вид «карта»: управление свайпами, а не тапом по половинам экрана.
+  final bool swipe;
 
   @override
   State<ControlTutorial> createState() => _ControlTutorialState();
@@ -53,6 +56,9 @@ class _ControlTutorialState extends State<ControlTutorial>
 
                   return Stack(
                     children: [
+                      if (widget.swipe)
+                        Positioned.fill(child: _SwipeDemo(phase: phase, k: k))
+                      else ...[
                       // Две подсвеченные половины со стрелками поворота.
                       Row(
                         children: [
@@ -118,6 +124,7 @@ class _ControlTutorialState extends State<ControlTutorial>
                               ]),
                         ),
                       ),
+                      ],
 
                       // Заголовок и пояснение сверху.
                       Align(
@@ -130,9 +137,12 @@ class _ControlTutorialState extends State<ControlTutorial>
                             title: 'УПРАВЛЕНИЕ',
                             width: 360,
                             child: Text(
-                              'Нажимай на левую половину экрана — '
-                              'змейка повернёт влево. '
-                              'На правую — повернёт вправо.',
+                              widget.swipe
+                                  ? 'Проведи пальцем туда, куда ползти '
+                                      'змейке: вверх, вниз, влево или вправо.'
+                                  : 'Нажимай на левую половину экрана — '
+                                      'змейка повернёт влево. '
+                                      'На правую — повернёт вправо.',
                               textAlign: TextAlign.center,
                               style: rubik(16 * k,
                                   weight: 700, color: kInk, height: 1.35),
@@ -220,3 +230,103 @@ class _TutorialHalf extends StatelessWidget {
   }
 }
 
+
+/// Свайпы по очереди во все четыре стороны: рука ведёт от центра, за ней —
+/// след, в конце следа — стрелка той стороны. По высоте ход короче: на
+/// низком экране между плашкой и кнопкой места мало.
+class _SwipeDemo extends StatelessWidget {
+  const _SwipeDemo({required this.phase, required this.k});
+  final double phase; // 0..1 — весь круг из четырёх свайпов
+  final double k;
+
+  static const _dirs = [
+    (Offset(0, -1), Icons.arrow_upward_rounded),
+    (Offset(1, 0), Icons.arrow_forward_rounded),
+    (Offset(0, 1), Icons.arrow_downward_rounded),
+    (Offset(-1, 0), Icons.arrow_back_rounded),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final i = (phase * 4).floor() % 4;
+    final t = phase * 4 - (phase * 4).floor(); // 0..1 внутри свайпа
+    final move = Curves.easeInOut.transform((t / 0.6).clamp(0.0, 1.0));
+    final fade = t < 0.75 ? 1.0 : 1 - (t - 0.75) / 0.25;
+    return LayoutBuilder(builder: (context, c) {
+      final center = Offset(c.maxWidth / 2, c.maxHeight * 0.64);
+      final (dir, icon) = _dirs[i];
+      final reach = dir.dx != 0
+          ? 150 * k
+          : (90 * k).clamp(0.0, c.maxHeight * 0.1);
+      final hand = center + dir * (reach * move);
+      // Стрелка — за концом следа; у вертикальных свайпов — сбоку от него:
+      // за концом её закрыли бы плашка сверху и кнопка снизу.
+      final tip = dir.dx != 0
+          ? center + dir * (reach + 44 * k)
+          : center + Offset(84 * k, dir.dy * reach * 0.5);
+      return Stack(children: [
+        // След пальца.
+        Positioned.fill(
+          child: CustomPaint(painter: _Trail(center, hand, fade)),
+        ),
+        // Стрелка стороны — проявляется по ходу свайпа.
+        Positioned(
+          left: tip.dx - 28 * k,
+          top: tip.dy - 28 * k,
+          child: Opacity(
+            opacity: move * fade,
+            child: Container(
+              width: 56 * k,
+              height: 56 * k,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: const Color(0xFF3F92F2),
+                border: Border.all(color: const Color(0xFF10306A), width: 3),
+              ),
+              child: Icon(icon, color: Colors.white, size: 36 * k),
+            ),
+          ),
+        ),
+        Positioned(
+          left: hand.dx - 26 * k,
+          top: hand.dy - 10 * k,
+          child: Opacity(
+            opacity: fade,
+            child: Icon(Icons.touch_app_rounded,
+                color: Colors.white,
+                size: 64 * k,
+                shadows: const [
+                  Shadow(color: kOutline, offset: Offset(2, 0)),
+                  Shadow(color: kOutline, offset: Offset(-2, 0)),
+                  Shadow(color: kOutline, offset: Offset(0, 2)),
+                  Shadow(color: kOutline, offset: Offset(0, -2)),
+                  Shadow(color: kOutline, offset: Offset(0, 5)),
+                ]),
+          ),
+        ),
+      ]);
+    });
+  }
+}
+
+class _Trail extends CustomPainter {
+  const _Trail(this.from, this.to, this.alpha);
+  final Offset from, to;
+  final double alpha;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if ((to - from).distance < 1) return;
+    canvas.drawLine(
+        from,
+        to,
+        Paint()
+          ..color = Colors.white.withValues(alpha: 0.6 * alpha)
+          ..strokeWidth = 10
+          ..strokeCap = StrokeCap.round);
+  }
+
+  @override
+  bool shouldRepaint(covariant _Trail old) =>
+      old.from != from || old.to != to || old.alpha != alpha;
+}

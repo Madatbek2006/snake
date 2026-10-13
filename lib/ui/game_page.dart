@@ -1,8 +1,10 @@
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:tiny3d/engine/engine_view.dart';
 
 import '../game/snake_game.dart';
+import '../models/cell.dart';
 import '../models/snake_view.dart';
 import '../state/settings_store.dart';
 import '../theme.dart';
@@ -42,17 +44,6 @@ class _GamePageState extends State<GamePage> {
     setState(() => _showTutorial = false);
   }
 
-  // Тап по левой/правой половине экрана — поворот влево/вправо.
-  void _onTapTurn(TapDownDetails d) {
-    if (_showTutorial) return;
-    final w = MediaQuery.of(context).size.width;
-    if (d.globalPosition.dx < w / 2) {
-      _game.turnLeft();
-    } else {
-      _game.turnRight();
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final k = context.ui.s;
@@ -62,13 +53,10 @@ class _GamePageState extends State<GamePage> {
         children: [
           Positioned.fill(child: Engine3DView(engine: _game)),
 
-          // Управление тапом: левая половина — поворот влево, правая — вправо.
+          // Управление: тап слева/справа — руль, на карте — свайпы.
           // Слой ПОД кнопками HUD (те перехватывают свои области первыми).
           Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTapDown: _onTapTurn,
-            ),
+            child: ControlLayer(game: _game, enabled: !_showTutorial),
           ),
 
           // Меню + счёт (сверху слева).
@@ -128,7 +116,7 @@ class _GamePageState extends State<GamePage> {
                         alignment: Alignment.bottomCenter,
                         child: Padding(
                           padding: EdgeInsets.only(bottom: 12 * k),
-                          child: _HintBar(),
+                          child: _HintBar(view: _game.view),
                         ),
                       ),
                     ),
@@ -155,8 +143,13 @@ class _GamePageState extends State<GamePage> {
                 win ? _WinPanel(game: _game) : const SizedBox(),
           ),
 
-          // Обучалка управлению (только первый запуск).
-          if (_showTutorial) ControlTutorial(onDismiss: _dismissTutorial),
+          // Обучалка управлению (только первый запуск) — под вид, с которым
+          // началась партия.
+          if (_showTutorial)
+            ControlTutorial(
+              onDismiss: _dismissTutorial,
+              swipe: _game.view.value == SnakeView.map,
+            ),
         ],
       ),
     );
@@ -202,10 +195,79 @@ bool get _desktop => switch (defaultTargetPlatform) {
       _ => false,
     };
 
+/// Слой управления под интерфейсом партии.
+///
+/// В видах, где камера едет за змейкой, — руль: тап по левой половине
+/// экрана — поворот налево, по правой — направо (относительно головы).
+/// На карте экран неподвижен, и руль путал бы: змейка ползёт вниз, а её
+/// «налево» — вправо на экране. Там — свайп: куда провёл пальцем, туда и
+/// ползёт. Длинный свайп «углом» (вправо, потом вниз) — два поворота.
+class ControlLayer extends StatefulWidget {
+  const ControlLayer({super.key, required this.game, this.enabled = true});
+  final SnakeGame game;
+  final bool enabled;
+
+  @override
+  State<ControlLayer> createState() => _ControlLayerState();
+}
+
+class _ControlLayerState extends State<ControlLayer> {
+  Offset? _from;
+
+  void _tap(TapDownDetails d) {
+    if (!widget.enabled) return;
+    final w = context.size?.width ?? MediaQuery.sizeOf(context).width;
+    if (d.localPosition.dx < w / 2) {
+      widget.game.turnLeft();
+    } else {
+      widget.game.turnRight();
+    }
+  }
+
+  void _pan(Offset at) {
+    final from = _from;
+    if (from == null || !widget.enabled) return;
+    final d = at - from;
+    // Порог — чтобы дрожь пальца не считалась свайпом.
+    if (d.distance < 22 * context.ui.s) return;
+    widget.game.steer(d.dx.abs() > d.dy.abs()
+        ? Cell(d.dx > 0 ? 1 : -1, 0)
+        : Cell(0, d.dy > 0 ? 1 : -1));
+    // Дальше считаем от этой точки: палец, ведущий «углом», даст и второй
+    // поворот.
+    _from = at;
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<SnakeView>(
+        valueListenable: widget.game.view,
+        builder: (context, v, _) => v == SnakeView.map
+            ? GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onPanStart: (d) => _from = d.localPosition,
+                onPanUpdate: (d) => _pan(d.localPosition),
+                onPanEnd: (_) => _from = null,
+                onPanCancel: () => _from = null,
+              )
+            : GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTapDown: _tap,
+              ),
+      );
+}
+
 /// Подсказка по управлению внизу — кремовая плашка.
 class _HintBar extends StatelessWidget {
+  const _HintBar({required this.view});
+  final ValueListenable<SnakeView> view;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<SnakeView>(
+        valueListenable: view,
+        builder: (context, v, _) => _bar(context, v == SnakeView.map),
+      );
+
+  Widget _bar(BuildContext context, bool map) {
     final k = context.ui.s;
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 16 * k, vertical: 8 * k),
@@ -217,9 +279,13 @@ class _HintBar extends StatelessWidget {
       child: Text(
         // Клавиши — только там, где есть клавиатура; на телефоне строка не
         // переносилась бы на две ради ненужного.
-        _desktop
-            ? 'Тап или ←/→ — поворот   ·   V — вид   ·   P — пауза'
-            : 'Тап слева / справа — поворот',
+        switch ((map, _desktop)) {
+          (true, true) =>
+            'Свайп или стрелки — куда ползти   ·   V — вид   ·   P — пауза',
+          (true, false) => 'Свайп — куда ползти',
+          (false, true) => 'Тап или ←/→ — поворот   ·   V — вид   ·   P — пауза',
+          (false, false) => 'Тап слева / справа — поворот',
+        },
         style: rubik(12.5 * k, weight: 700, color: kInk),
       ),
     );
