@@ -1,5 +1,8 @@
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'season.dart';
 
@@ -38,6 +41,44 @@ class SeasonPaintJob {
   final bool grass;
   final Season season;
   final int seed;
+}
+
+/// Перекрасить кусок под сезон В ФОНОВОМ ПОТОКЕ (отдельный изолят): куски
+/// острова красятся параллельно, на всех ядрах, а поток игры свободен —
+/// заставка не замирает. Результат — в тех же пикселях [SeasonPaintJob.pixels].
+///
+/// ПАМЯТЬ. Прежде такой путь раздувал кучу игры на десятки мегабайт, которые
+/// она потом не отдавала: кусок уезжал копией и возвращался новой картинкой
+/// в куче. Здесь растр едет [TransferableTypedData] — это память ВНЕ кучи,
+/// она освобождается сразу, как только копия больше не нужна. В куче — только
+/// сама текстура, как и при перекраске на месте.
+///
+/// На вебе изолятов нет — там [paintSeasonInPlace].
+Future<void> paintSeasonOffThread(SeasonPaintJob job) async {
+  if (job.season == Season.summer) return;
+  if (kIsWeb) return paintSeasonInPlace(job);
+  final input = TransferableTypedData.fromList([job.pixels]);
+  final w = job.width, h = job.height, grass = job.grass, season = job.season;
+  final seed = job.seed;
+  final out = await Isolate.run(() {
+    final px = input.materialize().asUint32List();
+    _paintAll(SeasonPaintJob(px, w, h, grass: grass, season: season, seed: seed));
+    return TransferableTypedData.fromList([px]);
+  });
+  job.pixels.setAll(0, out.materialize().asUint32List());
+}
+
+/// Весь кусок разом — для фонового потока (ему уступать некому).
+void _paintAll(SeasonPaintJob job) {
+  final w = job.width, h = job.height;
+  final px = job.pixels;
+  final p = _Painter(job);
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final i = y * w + x;
+      px[i] = p.pixel(px[i], x, y);
+    }
+  }
 }
 
 /// Перекрасить кусок под сезон НА МЕСТЕ — в его же пикселях, полосами строк.
@@ -131,7 +172,7 @@ class _Painter {
         var res = _mix(c, leaf, green);
         // Остальное (камни, брёвна, цветы) блекнет и белеет сверху.
         final rest = 1 - green;
-        final gv = (v * 255).round().clamp(0, 255);
+        final gv = _byte(v);
         final gray = _mix(c, gv | (gv << 8) | (gv << 16), 0.45);
         res = _mix(res, gray, rest * 0.6);
         res = _mix(res, snow, rest * top * 0.55);
@@ -192,38 +233,74 @@ class _Painter {
     _v = mx;
   }
 
+  // ГОРЯЧИЙ ПУТЬ: всё ниже зовётся по нескольку раз на КАЖДЫЙ пиксель (кусок
+  // острова — миллион пикселей). Ни кортежей, ни вложенных функций, ни
+  // `clamp` (он возвращает num): каждое такое — объект в куче на вызов,
+  // миллионы на кусок, и сборка мусора останавливала разом все потоки
+  // перекраски — параллельная перекраска на эмуляторе выходила МЕДЛЕННЕЕ
+  // последовательной. Результат — пиксель в пиксель прежний (проверка
+  // season_paint_test сверяет отпечатки).
+
   /// HSV → 0x00BBGGRR.
   static int _rgb(double h, double s, double v) {
     h = (h % 360) / 60;
-    final i = h.floor() % 6;
-    final f = h - h.floor();
+    final hf = h.floorToDouble();
+    final i = hf.toInt() % 6;
+    final f = h - hf;
     final p = v * (1 - s), q = v * (1 - s * f), t = v * (1 - s * (1 - f));
-    final (r, g, b) = switch (i) {
-      0 => (v, t, p),
-      1 => (q, v, p),
-      2 => (p, v, t),
-      3 => (p, q, v),
-      4 => (t, p, v),
-      _ => (v, p, q),
-    };
-    int k(double x) => (x * 255).round().clamp(0, 255);
-    return k(r) | (k(g) << 8) | (k(b) << 16);
+    double r, g, b;
+    switch (i) {
+      case 0:
+        r = v;
+        g = t;
+        b = p;
+      case 1:
+        r = q;
+        g = v;
+        b = p;
+      case 2:
+        r = p;
+        g = v;
+        b = t;
+      case 3:
+        r = p;
+        g = q;
+        b = v;
+      case 4:
+        r = t;
+        g = p;
+        b = v;
+      default:
+        r = v;
+        g = p;
+        b = q;
+    }
+    return _byte(r) | (_byte(g) << 8) | (_byte(b) << 16);
+  }
+
+  /// Доля 0..1 → байт 0..255.
+  static int _byte(double x) {
+    final k = (x * 255).round();
+    return k < 0 ? 0 : (k > 255 ? 255 : k);
   }
 
   /// Смешать цвета (младшие 24 бита) с долей [t] второго.
   static int _mix(int a, int b, double t) {
     if (t <= 0) return a & 0xFFFFFF;
     if (t >= 1) return b & 0xFFFFFF;
-    int ch(int sh) {
-      final x = (a >> sh) & 0xFF, y = (b >> sh) & 0xFF;
-      return (x + (y - x) * t).round().clamp(0, 255);
-    }
+    return _ch(a, b, 0, t) | (_ch(a, b, 8, t) << 8) | (_ch(a, b, 16, t) << 16);
+  }
 
-    return ch(0) | (ch(8) << 8) | (ch(16) << 16);
+  /// Один канал смеси [_mix].
+  static int _ch(int a, int b, int sh, double t) {
+    final x = (a >> sh) & 0xFF, y = (b >> sh) & 0xFF;
+    final k = (x + (y - x) * t).round();
+    return k < 0 ? 0 : (k > 255 ? 255 : k);
   }
 
   static double _sm(double e0, double e1, double x) {
-    final t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    var t = (x - e0) / (e1 - e0);
+    t = t < 0 ? 0.0 : (t > 1 ? 1.0 : t);
     return t * t * (3 - 2 * t);
   }
 

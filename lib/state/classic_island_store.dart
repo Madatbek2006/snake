@@ -77,7 +77,7 @@ const _grassChunks = {'ground', 'island', 'field'};
 /// Остров для поля [cells]×[cells] в цветах времени года [season].
 ///
 /// Летний — как запечён; остальные перекрашиваются НА МЕСТЕ сразу после
-/// загрузки ([paintSeasonInPlace]), до мипов.
+/// загрузки ([paintSeasonOffThread]), до мипов.
 Future<List<GlbPart>?> loadSeasonalIsland(int cells, Season season) {
   final key = (cells, season);
   if (_islandKey == key && _island != null) return _island!;
@@ -85,35 +85,35 @@ Future<List<GlbPart>?> loadSeasonalIsland(int cells, Season season) {
   return _island = _paintIsland(cells, season);
 }
 
-/// КОНВЕЙЕР: пока кусок перекрашивается, следующий уже читается. Чтение —
-/// в основном распаковка картинок вне потока игры, перекраска — в нём, и
-/// по очереди они шли вдвое дольше (эмулятор, огромное поле зимой: 3,7 с
-/// чтения + 3,7 с перекраски). Больше ДВУХ кусков разом не держим: каждый
-/// до плоской сетки — десятки мегабайт объектов-треугольников.
+/// Сколько кусков острова в работе разом: читаются (картинки распаковывает
+/// движок в своих потоках) и перекрашиваются (каждый в своём изоляте)
+/// параллельно. Больше трёх не держим: кусок до плоской сетки — десятки
+/// мегабайт объектов-треугольников, и на слабом телефоне память важнее
+/// последней доли секунды.
+const int _kChunksAtOnce = 3;
+
+/// Остров кусками, по [_kChunksAtOnce] разом. Раньше куски шли строго по
+/// очереди, и перекраска занимала поток игры: огромное поле зимой на
+/// эмуляторе — 3,7 с чтения + 3,7 с перекраски.
 Future<List<GlbPart>?> _paintIsland(int cells, Season season) async {
-  Future<List<GlbPart>> load(int i) {
-    final f = _loadChunk(cells, _chunks[i].$1, _chunks[i].$2);
-    // Отказ заранее прочитанного куска — не «необработанная ошибка», пока
-    // красится текущий: его поймает свой await ниже.
-    f.ignore();
-    return f;
+  final done = List<List<GlbPart>?>.filled(_chunks.length, null);
+  var next = 0;
+  Future<void> worker() async {
+    while (next < _chunks.length) {
+      final i = next++;
+      final chunk = await _loadChunk(cells, _chunks[i].$1, _chunks[i].$2);
+      await Future.wait([for (final p in chunk) _paintPart(p, season)]);
+      done[i] = chunk;
+    }
   }
 
-  Future<List<GlbPart>>? next = load(0);
   try {
-    final parts = <GlbPart>[];
-    for (var i = 0; i < _chunks.length; i++) {
-      final chunk = await next!;
-      next = i + 1 < _chunks.length ? load(i + 1) : null;
-      for (final p in chunk) {
-        await _paintPart(p, season);
-      }
-      parts.addAll(chunk);
-    }
-    return parts;
+    await Future.wait([for (var k = 0; k < _kChunksAtOnce; k++) worker()]);
   } catch (_) {
     return null;
   }
+  // По порядку кусков, а не по порядку готовности.
+  return [for (final c in done) ...c!];
 }
 
 Future<void> _paintPart(GlbPart p, Season season) async {
@@ -121,7 +121,7 @@ Future<void> _paintPart(GlbPart p, Season season) async {
   if (tex == null) return;
   final name = p.materialName ?? '';
   final grass = _grassChunks.any((c) => name == 'classic_${c}_baked');
-  await paintSeasonInPlace(
+  await paintSeasonOffThread(
       SeasonPaintJob(tex.pixels, tex.width, tex.height,
           grass: grass,
           season: season,
