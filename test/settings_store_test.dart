@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:snake/models/controls.dart';
 import 'package:snake/models/snake_view.dart';
 import 'package:snake/state/settings_store.dart';
 
@@ -33,7 +34,8 @@ void main() {
     gSkinIndex.value = 0;
     gView.value = SnakeView.thirdPerson;
     gClassicSize.value = 15;
-    gTutorialSeen = false;
+    gControls.value = ControlScheme.auto;
+    gTutorialSeen.clear();
   });
 
   test('целые настройки читаются', () async {
@@ -127,7 +129,7 @@ void main() {
         expect(gClassicSize.value, 15);
         // Свидетель — флаг обучалки: он читается ПОСЛЕ размера поля, значит
         // по нему и видно, оборвался ли остаток чтения.
-        expect(gTutorialSeen, isTrue,
+        expect(tutorialSeen(ControlScheme.halves), isTrue,
             reason: 'настройка ПОСЛЕ размера поля не прочиталась — значит '
                 'бросок на нём оборвал всё чтение');
       });
@@ -150,9 +152,55 @@ void main() {
       // умолчание — новый игрок никогда не узнает, как управлять.
       SharedPreferences.setMockInitialValues({});
       return loadSettings().then((_) {
-        expect(gTutorialSeen, isFalse,
+        expect(gTutorialSeen, isEmpty,
             reason: 'обучалка считается пройденной на первом же запуске');
       });
+    });
+  });
+
+  group('управление', () {
+    test('способ сохраняется и читается', () async {
+      SharedPreferences.setMockInitialValues({});
+      await loadSettings(); // подписывает автосохранение
+      gControls.value = ControlScheme.swipe;
+      final p = await SharedPreferences.getInstance();
+      expect(p.getInt('controls'), ControlScheme.swipe.index);
+
+      SharedPreferences.resetStatic();
+      disableAutosaveForTest();
+      gControls.value = ControlScheme.auto;
+      SharedPreferences.setMockInitialValues(
+          {'controls': ControlScheme.buttons.index});
+      await loadSettings();
+      expect(gControls.value, ControlScheme.buttons);
+    });
+
+    test('незнакомый номер способа — остаётся «авто»', () async {
+      SharedPreferences.setMockInitialValues({'controls': 99});
+      await loadSettings();
+      expect(gControls.value, ControlScheme.auto);
+    });
+
+    test('обучалка помнится по способам, мусор в списке — мимо', () async {
+      SharedPreferences.setMockInitialValues({
+        'tutorialSeenFor': ['swipe', 'нет такого'],
+      });
+      await loadSettings();
+      expect(gTutorialSeen, {ControlScheme.swipe});
+
+      markTutorialSeen(ControlScheme.head);
+      final p = await SharedPreferences.getInstance();
+      expect(p.getStringList('tutorialSeenFor'),
+          unorderedEquals(['swipe', 'head']));
+    });
+
+    test('старый флаг «обучалка пройдена» — это обучалка половин', () async {
+      // До выбора управления способ был один — тап по половинам. Игроку,
+      // который его уже видел, обучалку половин второй раз не показываем, а
+      // новые способы — покажем.
+      SharedPreferences.setMockInitialValues({'tutorialSeen': true});
+      await loadSettings();
+      expect(gTutorialSeen, {ControlScheme.halves});
     });
   });
 }

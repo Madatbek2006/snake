@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../game/season.dart';
 import '../game/time_of_day.dart';
+import '../models/controls.dart';
 import '../models/snake_skin.dart';
 import '../models/snake_view.dart';
 
@@ -84,8 +85,15 @@ void _applySeason() {
       i >= 1 && i <= Season.values.length ? Season.values[i - 1] : null;
 }
 
-/// Показана ли обучалка управлению (первый запуск — false).
-bool gTutorialSeen = false;
+/// Управление пальцем (см. [ControlScheme]).
+final ValueNotifier<ControlScheme> gControls =
+    ValueNotifier<ControlScheme>(ControlScheme.auto);
+
+/// Способы управления, обучалку которых игрок уже видел. Сменил способ —
+/// в следующей партии ему один раз покажут, как им пользоваться.
+final Set<ControlScheme> gTutorialSeen = {};
+
+bool tutorialSeen(ControlScheme s) => gTutorialSeen.contains(s);
 
 /// Индекс пункта «Свой цвет» (сразу после всех пресетов).
 final int kCustomIndex = kSnakeSkins.length;
@@ -118,7 +126,10 @@ const String _kPrefHue = 'customHue';
 const String _kPrefSat = 'customSat';
 const String _kPrefVal = 'customVal';
 const String _kPrefView = 'viewMode';
+/// Флаг обучалки до выбора управления: тогда был один способ — половины.
 const String _kPrefTutorial = 'tutorialSeen';
+const String _kPrefTutorialFor = 'tutorialSeenFor';
+const String _kPrefControls = 'controls';
 const String _kPrefClassicSize = 'classicSize';
 const String _kPrefTimeOfDay = 'timeOfDay';
 const String _kPrefSeason = 'season';
@@ -174,12 +185,38 @@ Future<void> loadSettings() async {
     }
     final se = _read(() => p.getInt(_kPrefSeason));
     if (se != null && se >= 0 && se < kSeasons.length) gSeason.value = se;
-    gTutorialSeen = _read(() => p.getBool(_kPrefTutorial)) ?? false;
+    final cm = _read(() => p.getInt(_kPrefControls));
+    if (cm != null && cm >= 0 && cm < ControlScheme.values.length) {
+      gControls.value = ControlScheme.values[cm];
+    }
+    gTutorialSeen.clear();
+    final byName = ControlScheme.values.asNameMap();
+    for (final n in _read(() => p.getStringList(_kPrefTutorialFor)) ??
+        const <String>[]) {
+      final s = byName[n];
+      if (s != null) gTutorialSeen.add(s);
+    }
+    if (_read(() => p.getBool(_kPrefTutorial)) ?? false) {
+      gTutorialSeen.add(ControlScheme.halves);
+    }
   } catch (_) {
     // Prefs недоступны — играем с дефолтами, без сохранения.
   }
   _attachAutosave();
 }
+
+/// Всё, что пишется при изменении, — ОДНИМ списком для подписки и отписки:
+/// два рукописных списка однажды разошлись бы, и новая настройка молча не
+/// сохранялась бы (или не отписывалась в тестах).
+List<ValueNotifier<Object>> get _autosaved => [
+      gSkinIndex,
+      gCustomHsv,
+      gView,
+      gClassicSize,
+      gTimeOfDay,
+      gSeason,
+      gControls,
+    ];
 
 /// Автосохранение при любом изменении выбора/цвета/вида/размера поля.
 ///
@@ -189,16 +226,9 @@ Future<void> loadSettings() async {
 /// изменение прогресса писало бы в хранилище столько раз, сколько раз
 /// загружались настройки.
 void _attachAutosave() {
-  for (final n in <Listenable>[
-    gSkinIndex,
-    gCustomHsv,
-    gView,
-    gClassicSize,
-    gTimeOfDay,
-    gSeason,
-  ]) {
-    (n as dynamic).removeListener(_save);
-    (n as dynamic).addListener(_save);
+  for (final n in _autosaved) {
+    n.removeListener(_save);
+    n.addListener(_save);
   }
 }
 
@@ -211,15 +241,8 @@ void _attachAutosave() {
 /// которых тест не клал.
 @visibleForTesting
 void disableAutosaveForTest() {
-  for (final n in <Listenable>[
-    gSkinIndex,
-    gCustomHsv,
-    gView,
-    gClassicSize,
-    gTimeOfDay,
-    gSeason,
-  ]) {
-    (n as dynamic).removeListener(_save);
+  for (final n in _autosaved) {
+    n.removeListener(_save);
   }
 }
 
@@ -235,10 +258,12 @@ void _save() {
   p.setInt(_kPrefClassicSize, gClassicSize.value);
   p.setInt(_kPrefTimeOfDay, gTimeOfDay.value);
   p.setInt(_kPrefSeason, gSeason.value);
+  p.setInt(_kPrefControls, gControls.value.index);
 }
 
-/// Отмечает обучалку пройденной (после первого показа).
-void markTutorialSeen() {
-  gTutorialSeen = true;
-  _prefs?.setBool(_kPrefTutorial, true);
+/// Отмечает обучалку способа [s] пройденной (после первого показа).
+void markTutorialSeen(ControlScheme s) {
+  gTutorialSeen.add(s);
+  _prefs?.setStringList(
+      _kPrefTutorialFor, [for (final x in gTutorialSeen) x.name]);
 }

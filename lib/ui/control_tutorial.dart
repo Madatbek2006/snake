@@ -2,20 +2,45 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../models/controls.dart';
 import '../theme.dart';
 import 'responsive.dart';
 import 'widgets.dart';
 
 class ControlTutorial extends StatefulWidget {
-  const ControlTutorial({super.key, required this.onDismiss, this.swipe = false});
+  const ControlTutorial({
+    super.key,
+    required this.onDismiss,
+    this.scheme = ControlScheme.halves,
+    this.map = false,
+  });
   final VoidCallback onDismiss;
 
-  /// Вид «карта»: управление свайпами, а не тапом по половинам экрана.
-  final bool swipe;
+  /// Способ управления, которому учим (уже раскрытый из «авто»).
+  final ControlScheme scheme;
+
+  /// Вид «карта»: экран неподвижен, стороны — стороны поля.
+  final bool map;
 
   @override
   State<ControlTutorial> createState() => _ControlTutorialState();
 }
+
+/// Что сказать игроку про способ [s].
+String _words(ControlScheme s, bool map) => switch (s) {
+      ControlScheme.swipe => 'Проведи пальцем туда, куда ползти '
+          'змейке: вверх, вниз, влево или вправо.',
+      ControlScheme.head => map
+          ? 'Тапни с той стороны от головы змейки, куда ей ползти: '
+              'выше — вверх, ниже — вниз, левее — влево, правее — вправо.'
+          : 'Тапни слева или справа от головы змейки — она повернёт туда.',
+      ControlScheme.buttons => map
+          ? 'Жми стрелки справа внизу — змейка поползёт туда.'
+          : 'Жми кнопки в нижних углах: левая — поворот налево, '
+              'правая — направо.',
+      _ => 'Нажимай на левую половину экрана — змейка повернёт влево. '
+          'На правую — повернёт вправо.',
+    };
 
 class _ControlTutorialState extends State<ControlTutorial>
     with SingleTickerProviderStateMixin {
@@ -56,8 +81,15 @@ class _ControlTutorialState extends State<ControlTutorial>
 
                   return Stack(
                     children: [
-                      if (widget.swipe)
+                      if (widget.scheme == ControlScheme.swipe)
                         Positioned.fill(child: _SwipeDemo(phase: phase, k: k))
+                      else if (widget.scheme == ControlScheme.head)
+                        Positioned.fill(
+                            child: _HeadDemo(phase: phase, k: k, map: widget.map))
+                      else if (widget.scheme == ControlScheme.buttons)
+                        Positioned.fill(
+                            child:
+                                _ButtonsDemo(phase: phase, k: k, map: widget.map))
                       else ...[
                       // Две подсвеченные половины со стрелками поворота.
                       Row(
@@ -137,12 +169,7 @@ class _ControlTutorialState extends State<ControlTutorial>
                             title: 'УПРАВЛЕНИЕ',
                             width: 360,
                             child: Text(
-                              widget.swipe
-                                  ? 'Проведи пальцем туда, куда ползти '
-                                      'змейке: вверх, вниз, влево или вправо.'
-                                  : 'Нажимай на левую половину экрана — '
-                                      'змейка повернёт влево. '
-                                      'На правую — повернёт вправо.',
+                              _words(widget.scheme, widget.map),
                               textAlign: TextAlign.center,
                               style: rubik(16 * k,
                                   weight: 700, color: kInk, height: 1.35),
@@ -329,4 +356,177 @@ class _Trail extends CustomPainter {
   @override
   bool shouldRepaint(covariant _Trail old) =>
       old.from != from || old.to != to || old.alpha != alpha;
+}
+
+/// Рука-указатель с тёмной обводкой (как в обучалке половин).
+Widget _hand(double k) => Icon(Icons.touch_app_rounded,
+    color: Colors.white,
+    size: 64 * k,
+    shadows: const [
+      Shadow(color: kOutline, offset: Offset(2, 0)),
+      Shadow(color: kOutline, offset: Offset(-2, 0)),
+      Shadow(color: kOutline, offset: Offset(0, 2)),
+      Shadow(color: kOutline, offset: Offset(0, -2)),
+      Shadow(color: kOutline, offset: Offset(0, 5)),
+    ]);
+
+/// Синий круг со стрелкой — сторона, куда поползёт змейка.
+Widget _chip(IconData icon, double k, double opacity) => Opacity(
+      opacity: opacity.clamp(0.0, 1.0),
+      child: Container(
+        width: 56 * k,
+        height: 56 * k,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: const Color(0xFF3F92F2),
+          border: Border.all(color: const Color(0xFF10306A), width: 3),
+        ),
+        child: Icon(icon, color: Colors.white, size: 36 * k),
+      ),
+    );
+
+/// Тап у головы: маленькая змейка ползёт вверх, рука тапает то левее, то
+/// правее её головы, и стрелка показывает, куда она поползёт. Тапы — по
+/// бокам, а не выше/ниже: на низком экране между плашкой и кнопкой по высоте
+/// места нет. На карте стрелка — сторона поля, в других видах — поворот.
+class _HeadDemo extends StatelessWidget {
+  const _HeadDemo({required this.phase, required this.k, required this.map});
+  final double phase;
+  final double k;
+  final bool map;
+
+  @override
+  Widget build(BuildContext context) {
+    final second = phase >= 0.5;
+    final t = second ? (phase - 0.5) * 2 : phase * 2; // 0..1 внутри тапа
+    final press = (t > 0.2 && t < 0.55) ? math.sin((t - 0.2) / 0.35 * math.pi) : 0.0;
+    final shown = t > 0.35 ? 1.0 : 0.0;
+    return LayoutBuilder(builder: (context, c) {
+      final head = Offset(c.maxWidth / 2, c.maxHeight * 0.64);
+      final cell = 26 * k;
+      // Тело — позади головы, вниз; тапы — левее и правее головы.
+      const back = Offset(0, 1);
+      final tap = head + Offset(second ? 1 : -1, 0) * (110 * k);
+      final icon = map
+          ? (second ? Icons.arrow_forward_rounded : Icons.arrow_back_rounded)
+          : (second ? Icons.turn_right_rounded : Icons.turn_left_rounded);
+      return Stack(children: [
+        for (var i = 3; i >= 0; i--)
+          Positioned(
+            left: head.dx + back.dx * cell * 1.05 * i - cell / 2,
+            top: head.dy + back.dy * cell * 1.05 * i - cell / 2,
+            child: Container(
+              width: cell,
+              height: cell,
+              decoration: BoxDecoration(
+                color: i == 0 ? const Color(0xFF317A44) : const Color(0xFF5BC46B),
+                borderRadius: BorderRadius.circular(cell * 0.3),
+                border: Border.all(color: kOutline, width: 2),
+              ),
+            ),
+          ),
+        // Волна тапа.
+        Positioned(
+          left: tap.dx - 36 * k,
+          top: tap.dy - 36 * k,
+          child: Opacity(
+            opacity: (press * 0.8).clamp(0.0, 1.0),
+            child: Container(
+              width: 72 * k,
+              height: 72 * k,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 4),
+              ),
+            ),
+          ),
+        ),
+        // Куда поползёт — стрелка у головы, с другой стороны от пальца.
+        // Куда поползёт — стрелка за пальцем, с той же стороны: над головой
+        // её закрыла бы плашка с текстом.
+        Positioned(
+          left: head.dx + (second ? 1 : -1) * 195 * k - 28 * k,
+          top: head.dy - 28 * k,
+          child: _chip(icon, k, shown),
+        ),
+        Positioned(
+          left: tap.dx - 26 * k,
+          top: tap.dy - 10 * k,
+          child: Transform.scale(scale: 1.0 - press * 0.12, child: _hand(k)),
+        ),
+      ]);
+    });
+  }
+}
+
+/// Кнопки: те же, что в игре и там же — рука жмёт их по очереди.
+class _ButtonsDemo extends StatelessWidget {
+  const _ButtonsDemo({required this.phase, required this.k, required this.map});
+  final double phase;
+  final double k;
+  final bool map;
+
+  @override
+  Widget build(BuildContext context) {
+    final b = 60 * k, gap = 6 * k, pad = 18 * k;
+    final keys = map
+        ? const [
+            (Icons.arrow_upward_rounded, Offset(1, 0)),
+            (Icons.arrow_forward_rounded, Offset(2, 1)),
+            (Icons.arrow_downward_rounded, Offset(1, 2)),
+            (Icons.arrow_back_rounded, Offset(0, 1)),
+          ]
+        : const [
+            (Icons.turn_left_rounded, Offset(0, 0)),
+            (Icons.turn_right_rounded, Offset(1, 0)),
+          ];
+    final i = (phase * keys.length).floor() % keys.length;
+    final t = phase * keys.length - (phase * keys.length).floor();
+    final press = (t > 0.2 && t < 0.6) ? math.sin((t - 0.2) / 0.4 * math.pi) : 0.0;
+    return LayoutBuilder(builder: (context, c) {
+      Offset at(Offset grid) {
+        if (!map) {
+          final size = b * 1.15;
+          return grid.dx == 0
+              ? Offset(pad + size / 2, c.maxHeight - pad - size / 2)
+              : Offset(c.maxWidth - pad - size / 2, c.maxHeight - pad - size / 2);
+        }
+        final left = c.maxWidth - pad - (b * 3 + gap * 2);
+        final top = c.maxHeight - pad - (b * 3 + gap * 2);
+        return Offset(left + grid.dx * (b + gap) + b / 2,
+            top + grid.dy * (b + gap) + b / 2);
+      }
+
+      final size = map ? b : b * 1.15;
+      final hand = at(keys[i].$2);
+      return Stack(children: [
+        for (final (j, (icon, grid)) in keys.indexed)
+          Positioned(
+            left: at(grid).dx - size / 2,
+            top: at(grid).dy - size / 2,
+            child: Transform.scale(
+              scale: j == i ? 1 - press * 0.08 : 1,
+              child: Opacity(
+                opacity: j == i ? 1 : 0.55,
+                child: Container(
+                  width: size,
+                  height: size,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF3F92F2),
+                    borderRadius: BorderRadius.circular(size * 0.32),
+                    border: Border.all(color: const Color(0xFF10306A), width: 3),
+                  ),
+                  child: Icon(icon, color: Colors.white, size: size * 0.5),
+                ),
+              ),
+            ),
+          ),
+        Positioned(
+          left: hand.dx - 18 * k,
+          top: hand.dy - 4 * k,
+          child: Transform.scale(scale: 1.0 - press * 0.12, child: _hand(k)),
+        ),
+      ]);
+    });
+  }
 }

@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tiny3d/camera3d.dart';
+import 'package:vector_math/vector_math_64.dart' show Vector2, Vector3;
 
 import 'package:snake/game/snake_game.dart';
 import 'package:snake/models/cell.dart';
+import 'package:snake/models/controls.dart';
 import 'package:snake/models/snake_view.dart';
 import 'package:snake/ui/game_page.dart';
 
@@ -113,36 +116,101 @@ void main() {
   });
 
   group('экран', () {
-    Future<void> host(WidgetTester t, SnakeGame g) => t.pumpWidget(
+    // Экран 800×400; камера — та же, что поставила бы игра, только без
+    // загрузки мира ([SnakeGame.placeCameraForTest]).
+    SnakeGame placed(SnakeView view, {Cell dir = north}) {
+      final g = SnakeGame(view: view)
+        ..setupForTest(body: [
+          const Cell(7, 7),
+          Cell(7 - dir.x, 7 - dir.z),
+          Cell(7 - 2 * dir.x, 7 - 2 * dir.z),
+        ], dir: dir);
+      g.size = Vector2(800, 400);
+      g.placeCameraForTest(
+          Camera3D.free(eye: Vector3.zero(), lookAt: Vector3(0, 0, -1)));
+      return g;
+    }
+
+    Future<void> host(WidgetTester t, SnakeGame g, ControlScheme scheme) =>
+        t.pumpWidget(
           MaterialApp(
             home: Scaffold(
-              body: SizedBox(
-                width: 800,
-                height: 400,
-                child: ControlLayer(game: g),
+              body: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: 800,
+                  height: 400,
+                  child: ControlLayer(
+                      game: g, controls: ValueNotifier(scheme)),
+                ),
               ),
             ),
           ),
         );
 
-    testWidgets('на карте свайп вправо — змейка на восток', (t) async {
-      final g = game();
-      await host(t, g);
+    testWidgets('тап у головы на карте: выше — север, ниже — юг', (t) async {
+      final g = placed(SnakeView.map, dir: east);
+      await host(t, g, ControlScheme.head);
+      final h = g.headOnScreen()!;
+      await t.tapAt(h + const Offset(0, -90));
+      expect(g.nextDirForTest, north);
+      final g2 = placed(SnakeView.map, dir: east);
+      await host(t, g2, ControlScheme.head);
+      await t.tapAt(g2.headOnScreen()! + const Offset(0, 90));
+      expect(g2.nextDirForTest, south);
+    });
+
+    testWidgets('тап выше и впереди головы — всё равно наверх', (t) async {
+      // Змейка быстрая, и тапают с опережением: выше-правее головы, когда
+      // она ползёт вправо. Решает сторона поперёк курса — иначе такой тап
+      // считался бы «вперёд» и терялся.
+      final g = placed(SnakeView.map, dir: east);
+      await host(t, g, ControlScheme.head);
+      await t.tapAt(g.headOnScreen()! + const Offset(150, -40));
+      expect(g.nextDirForTest, north);
+    });
+
+    testWidgets('тап у головы: два быстрых тапа — разворот петлёй', (t) async {
+      final g = placed(SnakeView.map, dir: east);
+      await host(t, g, ControlScheme.head);
+      final h = g.headOnScreen()!;
+      await t.tapAt(h + const Offset(0, -90)); // наверх
+      await t.tapAt(h + const Offset(-90, 0)); // и сразу налево
+      g.stepForTest();
+      expect(g.dirForTest, north);
+      g.stepForTest();
+      expect(g.dirForTest, west);
+    });
+
+    testWidgets('тап у головы в третьем лице: левее головы — налево',
+        (t) async {
+      // Курс — восток, камера за змейкой: «левее» на экране — север.
+      final g = placed(SnakeView.thirdPerson, dir: east);
+      await host(t, g, ControlScheme.head);
+      await t.tapAt(g.headOnScreen()! + const Offset(-120, 0));
+      expect(g.nextDirForTest, north);
+    });
+
+    testWidgets('свайпы на карте: вправо — восток', (t) async {
+      final g = placed(SnakeView.map);
+      await host(t, g, ControlScheme.swipe);
       await t.dragFrom(const Offset(300, 200), const Offset(120, 10));
       expect(g.nextDirForTest, east);
     });
 
-    testWidgets('на карте тап ничего не поворачивает', (t) async {
-      final g = game();
-      await host(t, g);
-      await t.tapAt(const Offset(100, 200));
-      await t.tapAt(const Offset(700, 200));
+    testWidgets('свайп в третьем лице идёт по камере, а не по полю', (t) async {
+      // Курс — восток, камера смотрит на восток: свайп влево на экране —
+      // это поворот налево, на север. По сторонам поля «влево» был бы
+      // запад — разворот, который игра бы отбросила.
+      final g = placed(SnakeView.thirdPerson, dir: east);
+      await host(t, g, ControlScheme.swipe);
+      await t.dragFrom(const Offset(500, 200), const Offset(-150, 0));
       expect(g.nextDirForTest, north);
     });
 
     testWidgets('свайп «углом» — два поворота', (t) async {
-      final g = game();
-      await host(t, g);
+      final g = placed(SnakeView.map);
+      await host(t, g, ControlScheme.swipe);
       // Вниз — короче, чем вправо: поворот считается от точки прошлого,
       // а не от начала свайпа (иначе вышло бы «всё ещё вправо»).
       final p = await t.startGesture(const Offset(300, 150));
@@ -155,20 +223,57 @@ void main() {
       expect(g.nextDirForTest, south);
     });
 
-    testWidgets('в третьем лице тап слева — поворот налево', (t) async {
-      final g = game(view: SnakeView.thirdPerson);
-      await host(t, g);
+    testWidgets('на карте при свайпах тап ничего не поворачивает', (t) async {
+      final g = placed(SnakeView.map);
+      await host(t, g, ControlScheme.swipe);
       await t.tapAt(const Offset(100, 200));
-      expect(g.nextDirForTest, west); // от «север» налево — запад
+      await t.tapAt(const Offset(700, 200));
+      expect(g.nextDirForTest, north);
     });
 
-    testWidgets('смена вида посреди партии меняет и управление', (t) async {
-      final g = game(view: SnakeView.thirdPerson);
-      await host(t, g);
-      g.setView(SnakeView.map);
-      await t.pump();
-      await t.dragFrom(const Offset(300, 200), const Offset(-120, 0));
-      expect(g.nextDirForTest, west);
+    testWidgets('кнопки на карте: стрелка вниз от «восток» — юг', (t) async {
+      final g = placed(SnakeView.map, dir: east);
+      await host(t, g, ControlScheme.buttons);
+      await t.tap(find.byKey(const ValueKey('down')));
+      expect(g.nextDirForTest, south);
+    });
+
+    testWidgets('кнопки в третьем лице: две кнопки поворота', (t) async {
+      final g = placed(SnakeView.thirdPerson);
+      await host(t, g, ControlScheme.buttons);
+      expect(find.byKey(const ValueKey('up')), findsNothing);
+      await t.tap(find.byKey(const ValueKey('left')));
+      expect(g.nextDirForTest, west); // от «север» налево
+    });
+
+    testWidgets('половины на карте — руль, как выбрал игрок', (t) async {
+      // Змейка ползёт на юг: «налево» руля — восток, а на экране — справа.
+      final g = placed(SnakeView.map, dir: south);
+      await host(t, g, ControlScheme.halves);
+      await t.tapAt(const Offset(100, 200));
+      expect(g.nextDirForTest, east);
+    });
+
+    testWidgets('«авто»: на карте — тап у головы, в третьем лице — половины',
+        (t) async {
+      final g = placed(SnakeView.map, dir: east);
+      await host(t, g, ControlScheme.auto);
+      await t.tapAt(g.headOnScreen()! + const Offset(0, -90));
+      expect(g.nextDirForTest, north);
+      final g2 = placed(SnakeView.thirdPerson);
+      await host(t, g2, ControlScheme.auto);
+      await t.tapAt(const Offset(700, 200)); // правая половина
+      expect(g2.nextDirForTest, east);
+    });
+
+    testWidgets('пока мир грузится, касания мимо и без падения', (t) async {
+      // Камеры у игры ещё нет: тап у головы и свайп ничего не делают.
+      final g = game()..size = Vector2(800, 400);
+      await host(t, g, ControlScheme.head);
+      await t.tapAt(const Offset(400, 50));
+      await host(t, g, ControlScheme.swipe);
+      await t.dragFrom(const Offset(300, 200), const Offset(150, 0));
+      expect(g.nextDirForTest, north);
     });
   });
 }

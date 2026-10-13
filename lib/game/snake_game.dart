@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 import 'dart:typed_data' show Uint32List;
-import 'dart:ui' show Color, FilterQuality;
+import 'dart:ui' show Color, FilterQuality, Offset;
 
 import 'package:flutter/foundation.dart'
     show ValueNotifier, visibleForTesting;
@@ -539,7 +539,11 @@ class SnakeGame extends Engine3D {
     if (dir != null) {
       _dir = dir;
       _nextDir = dir;
+      // Камера — сразу по курсу разложенной змейки, без доворота.
+      _dispYaw = _yawForDir(dir);
     }
+    _queued = null;
+    _camInit = false;
   }
 
   /// Выполнить РОВНО ОДИН шаг игры (минуя накопление времени кадрами).
@@ -939,6 +943,81 @@ class SnakeGame extends Engine3D {
     view.value = v;
     _camInit = false;
   }
+
+  // ── Касания по экрану → стороны поля ──────────────────────────────────────
+  //
+  // Экран и поле связывает камера: на карте «вверх» — север, в виде от
+  // третьего лица — вперёд по ходу. Поэтому направление касания переводится
+  // не формулой для каждого вида, а самой камерой: какая из сторон поля,
+  // нарисованная от головы, на экране смотрит туда же, куда палец. Так любой
+  // способ управления одинаково работает в любом виде.
+
+  /// Точка мира на экране (в точках вида движка) или null, если она позади
+  /// камеры или вида ещё нет.
+  Offset? _toScreen(Vector3 p) {
+    // Камеры нет, пока мир грузится: касание в это время — мимо.
+    if (!(loaded || _testCamera) || size.x < 1 || size.y < 1) return null;
+    final v = Vector4(p.x, p.y, p.z, 1)
+      ..applyMatrix4(camera3d.viewProjection(size.x / size.y));
+    if (v.w <= 1e-6) return null;
+    return Offset((v.x / v.w + 1) / 2 * size.x, (1 - v.y / v.w) / 2 * size.y);
+  }
+
+  /// Голова змейки на экране.
+  Offset? headOnScreen() => _toScreen(_headWorld());
+
+  /// Из сторон [dirs] — та, что от головы на экране ближе всего к [v].
+  Cell? _closestOnScreen(Offset v, List<Cell> dirs) {
+    final base = _headWorld();
+    final h = _toScreen(base);
+    if (h == null || v.distance == 0) return null;
+    Cell? best;
+    var bestDot = -2.0;
+    for (final d in dirs) {
+      final p = _toScreen(base + Vector3(d.x * _cell, 0, d.z * _cell));
+      if (p == null) continue;
+      final s = p - h;
+      if (s.distance == 0) continue;
+      final dot = (s.dx * v.dx + s.dy * v.dy) / (s.distance * v.distance);
+      if (dot > bestDot) {
+        bestDot = dot;
+        best = d;
+      }
+    }
+    return best;
+  }
+
+  /// Свайп или стрелка на экране: ползти в ту сторону поля, что на экране
+  /// смотрит туда же, куда [v] (вниз — +y).
+  void steerScreen(Offset v) {
+    final d = _closestOnScreen(
+        v, const [Cell(0, -1), Cell(1, 0), Cell(0, 1), Cell(-1, 0)]);
+    if (d != null) steer(d);
+  }
+
+  /// Тап у головы: с какой стороны от головы тапнули — туда и ползти. Решают
+  /// только две стороны поперёк курса (вперёд змейка ползёт и так, назад
+  /// нельзя) — как в Snake Rewind; поэтому тап «выше и впереди» — всё равно
+  /// наверх. Курс — тот, что примет следующий шаг: два быстрых тапа «выше,
+  /// потом левее» дают разворот петлёй.
+  void tapBeside(Offset at) {
+    final h = headOnScreen();
+    if (h == null) return;
+    final c = _nextDir;
+    final d = _closestOnScreen(at - h, [Cell(c.z, -c.x), Cell(-c.z, c.x)]);
+    if (d != null) steer(d);
+  }
+
+  /// Поставить камеру [cam] по текущей раскладке, без хода игры — для
+  /// проверок управления: им нужна камера, но не загрузка мира.
+  @visibleForTesting
+  void placeCameraForTest(Camera3D cam) {
+    camera3d = cam;
+    _testCamera = true;
+    _updateCamera(0);
+  }
+
+  bool _testCamera = false;
 
   /// Курс по сторонам поля — для вида «карта», где экран неподвижен и
   /// «вверх» на экране всегда север (−Z): свайп или стрелка задают, куда
@@ -1390,6 +1469,8 @@ class SnakeGame extends Engine3D {
   /// стандартным туманом всё поле подёрнулось бы дымкой. Отодвигаем его за
   /// поле, остальным видам возвращаем свой.
   void _fogForView() {
+    // До загрузки рендерера нет — и тумана тоже.
+    if (!loaded) return;
     final r = renderer3d;
     if (_isMap) {
       final start = math.max(graphics.fogStart, _mapHeight + 30);

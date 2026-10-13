@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../models/controls.dart';
 import '../models/snake_skin.dart';
 import '../models/snake_view.dart';
 import '../state/settings_store.dart';
@@ -14,6 +15,15 @@ const List<(SnakeView, IconData, String)> _kViewOptions = [
   (SnakeView.thirdPerson, Icons.videocam_rounded, 'От 3-го лица'),
   (SnakeView.map, Icons.map_rounded, 'Вся карта сверху'),
   (SnakeView.topDown, Icons.grid_view_rounded, 'Сверху (2.5D)'),
+];
+
+/// Способы управления — по порядку [ControlScheme].
+const List<(ControlScheme, IconData, String, String?)> _kControlOptions = [
+  (ControlScheme.auto, Icons.auto_awesome_rounded, 'Авто', 'под вид камеры'),
+  (ControlScheme.halves, Icons.touch_app_rounded, 'Тап слева / справа', null),
+  (ControlScheme.head, Icons.ads_click_rounded, 'Тап у головы', null),
+  (ControlScheme.swipe, Icons.swipe_rounded, 'Свайпы', null),
+  (ControlScheme.buttons, Icons.gamepad_rounded, 'Кнопки-стрелки', null),
 ];
 
 /// Значки времени суток — по порядку [kTimesOfDay].
@@ -127,6 +137,31 @@ class SettingsPage extends StatelessWidget {
                       label: o.$3,
                       selected: v == o.$1,
                       onTap: () => gView.value = o.$1,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+    // Управление пальцем: пять способов из известных змеек. Сменил способ —
+    // в следующей партии покажут, как им пользоваться.
+    final controls =
+        CartoonPanel(
+          title: 'Управление',
+          ribbon: Tone.green,
+          child: ValueListenableBuilder<ControlScheme>(
+            valueListenable: gControls,
+            builder: (context, v, _) => Column(
+              children: [
+                for (final o in _kControlOptions)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: ChoiceTile(
+                      icon: o.$2,
+                      label: o.$3,
+                      caption: o.$4,
+                      selected: v == o.$1,
+                      onTap: () => gControls.value = o.$1,
                     ),
                   ),
               ],
@@ -317,6 +352,8 @@ class SettingsPage extends StatelessWidget {
                       child: Column(children: [
                         camera,
                         SizedBox(height: 18 * k),
+                        controls,
+                        SizedBox(height: 18 * k),
                         size,
                         SizedBox(height: 18 * k),
                         time,
@@ -330,6 +367,8 @@ class SettingsPage extends StatelessWidget {
                 )
               else ...[
                 camera,
+                SizedBox(height: 18 * k),
+                controls,
                 SizedBox(height: 18 * k),
                 size,
                 SizedBox(height: 18 * k),

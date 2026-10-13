@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:tiny3d/engine/engine_view.dart';
 
 import '../game/snake_game.dart';
-import '../models/cell.dart';
+import '../models/controls.dart';
 import '../models/snake_view.dart';
 import '../state/settings_store.dart';
 import '../theme.dart';
@@ -28,9 +28,14 @@ class _GamePageState extends State<GamePage> {
     classicSize: gClassicSize.value,
   );
 
-  // Обучалка управлению показывается один раз (первый запуск). Пока она на
-  // экране, змейка «заморожена» (game.hold), чтобы игрок спокойно прочитал.
-  late bool _showTutorial = !gTutorialSeen;
+  // Способ управления, с которым началась партия: под него — обучалка.
+  late final ControlScheme _scheme =
+      effectiveScheme(gControls.value, _game.view.value);
+
+  // Обучалка показывается один раз на каждый способ управления (первый
+  // запуск, смена способа в настройках). Пока она на экране, змейка
+  // «заморожена» (game.hold), чтобы игрок спокойно прочитал.
+  late bool _showTutorial = !tutorialSeen(_scheme);
 
   @override
   void initState() {
@@ -39,7 +44,7 @@ class _GamePageState extends State<GamePage> {
   }
 
   void _dismissTutorial() {
-    markTutorialSeen();
+    markTutorialSeen(_scheme);
     _game.hold = false;
     setState(() => _showTutorial = false);
   }
@@ -148,7 +153,8 @@ class _GamePageState extends State<GamePage> {
           if (_showTutorial)
             ControlTutorial(
               onDismiss: _dismissTutorial,
-              swipe: _game.view.value == SnakeView.map,
+              scheme: _scheme,
+              map: _game.view.value == SnakeView.map,
             ),
         ],
       ),
@@ -195,17 +201,24 @@ bool get _desktop => switch (defaultTargetPlatform) {
       _ => false,
     };
 
-/// Слой управления под интерфейсом партии.
-///
-/// В видах, где камера едет за змейкой, — руль: тап по левой половине
-/// экрана — поворот налево, по правой — направо (относительно головы).
-/// На карте экран неподвижен, и руль путал бы: змейка ползёт вниз, а её
-/// «налево» — вправо на экране. Там — свайп: куда провёл пальцем, туда и
-/// ползёт. Длинный свайп «углом» (вправо, потом вниз) — два поворота.
+/// Слой управления под интерфейсом партии — по способу из настроек
+/// ([ControlScheme]; «авто» — под вид камеры):
+///   • половины — тап слева/справа, поворот относительно головы;
+///   • у головы — тап с той стороны от головы, куда ползти;
+///   • свайпы — куда провёл пальцем, туда и ползёт; «углом» — два поворота;
+///   • кнопки — на карте четыре стрелки, в остальных видах два поворота.
+/// Экран переводится в стороны поля самой камерой ([SnakeGame.steerScreen],
+/// [SnakeGame.tapBeside]) — поэтому каждый способ работает в любом виде.
 class ControlLayer extends StatefulWidget {
-  const ControlLayer({super.key, required this.game, this.enabled = true});
+  ControlLayer({
+    super.key,
+    required this.game,
+    this.enabled = true,
+    ValueListenable<ControlScheme>? controls,
+  }) : controls = controls ?? gControls;
   final SnakeGame game;
   final bool enabled;
+  final ValueListenable<ControlScheme> controls;
 
   @override
   State<ControlLayer> createState() => _ControlLayerState();
@@ -214,7 +227,7 @@ class ControlLayer extends StatefulWidget {
 class _ControlLayerState extends State<ControlLayer> {
   Offset? _from;
 
-  void _tap(TapDownDetails d) {
+  void _halves(TapDownDetails d) {
     if (!widget.enabled) return;
     final w = context.size?.width ?? MediaQuery.sizeOf(context).width;
     if (d.localPosition.dx < w / 2) {
@@ -230,44 +243,148 @@ class _ControlLayerState extends State<ControlLayer> {
     final d = at - from;
     // Порог — чтобы дрожь пальца не считалась свайпом.
     if (d.distance < 22 * context.ui.s) return;
-    widget.game.steer(d.dx.abs() > d.dy.abs()
-        ? Cell(d.dx > 0 ? 1 : -1, 0)
-        : Cell(0, d.dy > 0 ? 1 : -1));
+    widget.game.steerScreen(d);
     // Дальше считаем от этой точки: палец, ведущий «углом», даст и второй
     // поворот.
     _from = at;
   }
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<SnakeView>(
-        valueListenable: widget.game.view,
-        builder: (context, v, _) => v == SnakeView.map
-            ? GestureDetector(
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([widget.controls, widget.game.view]),
+        builder: (context, _) {
+          final view = widget.game.view.value;
+          return switch (effectiveScheme(widget.controls.value, view)) {
+            ControlScheme.halves || ControlScheme.auto => GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTapDown: _halves,
+              ),
+            ControlScheme.head => GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTapDown: (d) {
+                  if (widget.enabled) widget.game.tapBeside(d.localPosition);
+                },
+              ),
+            ControlScheme.swipe => GestureDetector(
                 behavior: HitTestBehavior.translucent,
                 onPanStart: (d) => _from = d.localPosition,
                 onPanUpdate: (d) => _pan(d.localPosition),
                 onPanEnd: (_) => _from = null,
                 onPanCancel: () => _from = null,
-              )
-            : GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onTapDown: _tap,
               ),
+            ControlScheme.buttons => _Buttons(
+                game: widget.game,
+                map: view == SnakeView.map,
+                enabled: widget.enabled,
+              ),
+          };
+        },
       );
 }
 
-/// Подсказка по управлению внизу — кремовая плашка.
+/// Кнопки управления в нижних углах. На карте — крестовина из четырёх
+/// стрелок справа (стороны экрана), в остальных видах — поворот налево
+/// слева и направо справа: «вверх» там — это «прямо», а «вниз» — разворот,
+/// которого нет.
+class _Buttons extends StatelessWidget {
+  const _Buttons({required this.game, required this.map, required this.enabled});
+  final SnakeGame game;
+  final bool map;
+  final bool enabled;
+
+  /// Кнопка срабатывает при касании, а не при отпускании: в змейке
+  /// десятая доля секунды — это клетка.
+  Widget _key(String name, IconData icon, double size, VoidCallback act) =>
+      Listener(
+        key: ValueKey(name),
+        onPointerDown: (_) {
+          if (enabled) act();
+        },
+        child: ChunkyIconButton(icon: icon, onTap: () {}, size: size),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final k = context.ui.s;
+    final b = 60 * k, gap = 6 * k, pad = 18 * k;
+    if (!map) {
+      return Stack(children: [
+        Positioned(
+          left: pad,
+          bottom: pad,
+          child: _key('left', Icons.turn_left_rounded, b * 1.15, game.turnLeft),
+        ),
+        Positioned(
+          right: pad,
+          bottom: pad,
+          child:
+              _key('right', Icons.turn_right_rounded, b * 1.15, game.turnRight),
+        ),
+      ]);
+    }
+    Widget arrow(String name, IconData icon, Offset dir) =>
+        _key(name, icon, b, () => game.steerScreen(dir));
+    return Stack(children: [
+      Positioned(
+        right: pad,
+        bottom: pad,
+        width: b * 3 + gap * 2,
+        height: b * 3 + gap * 2,
+        child: Stack(children: [
+          Positioned(
+              left: b + gap,
+              top: 0,
+              child: arrow('up', Icons.arrow_upward_rounded, const Offset(0, -1))),
+          Positioned(
+              left: 0,
+              top: b + gap,
+              child: arrow('left', Icons.arrow_back_rounded, const Offset(-1, 0))),
+          Positioned(
+              right: 0,
+              top: b + gap,
+              child: arrow(
+                  'right', Icons.arrow_forward_rounded, const Offset(1, 0))),
+          Positioned(
+              left: b + gap,
+              bottom: 0,
+              child: arrow(
+                  'down', Icons.arrow_downward_rounded, const Offset(0, 1))),
+        ]),
+      ),
+    ]);
+  }
+}
+
+/// Подсказка по управлению внизу — кремовая плашка: под способ управления
+/// и вид. На компьютере — про клавиши (мышью играют реже).
 class _HintBar extends StatelessWidget {
   const _HintBar({required this.view});
   final ValueListenable<SnakeView> view;
 
+  static String text(ControlScheme scheme, SnakeView view, bool desktop) {
+    final map = view == SnakeView.map;
+    if (desktop) {
+      return map
+          ? 'Стрелки или WASD — куда ползти   ·   V — вид   ·   P — пауза'
+          : '←/→ или A/D — поворот   ·   V — вид   ·   P — пауза';
+    }
+    return switch (effectiveScheme(scheme, view)) {
+      ControlScheme.halves || ControlScheme.auto =>
+        'Тап слева / справа — поворот',
+      ControlScheme.head => 'Тап с той стороны от головы — туда и поползёт',
+      ControlScheme.swipe => 'Свайп — куда ползти',
+      ControlScheme.buttons =>
+        map ? 'Стрелки справа — куда ползти' : 'Кнопки внизу — поворот',
+    };
+  }
+
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<SnakeView>(
-        valueListenable: view,
-        builder: (context, v, _) => _bar(context, v == SnakeView.map),
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([view, gControls]),
+        builder: (context, _) => _bar(context, text(gControls.value, view.value, _desktop)),
       );
 
-  Widget _bar(BuildContext context, bool map) {
+  Widget _bar(BuildContext context, String line) {
     final k = context.ui.s;
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 16 * k, vertical: 8 * k),
@@ -277,15 +394,7 @@ class _HintBar extends StatelessWidget {
         border: Border.all(color: kOutline, width: 2),
       ),
       child: Text(
-        // Клавиши — только там, где есть клавиатура; на телефоне строка не
-        // переносилась бы на две ради ненужного.
-        switch ((map, _desktop)) {
-          (true, true) =>
-            'Свайп или стрелки — куда ползти   ·   V — вид   ·   P — пауза',
-          (true, false) => 'Свайп — куда ползти',
-          (false, true) => 'Тап или ←/→ — поворот   ·   V — вид   ·   P — пауза',
-          (false, false) => 'Тап слева / справа — поворот',
-        },
+        line,
         style: rubik(12.5 * k, weight: 700, color: kInk),
       ),
     );

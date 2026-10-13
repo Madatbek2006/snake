@@ -43,7 +43,7 @@ void main() {
       addTearDown(tester.view.reset);
     }
     await loadSettings();
-    gTutorialSeen = false; // обучалка — часть снимков
+    gTutorialSeen.clear(); // обучалка — часть снимков
     // Поле — одинаковое на всех устройствах: снимки сравниваются между собой.
     gClassicSize.value = const int.fromEnvironment('UI_CELLS', defaultValue: 15);
     await loadSnakeModel();
