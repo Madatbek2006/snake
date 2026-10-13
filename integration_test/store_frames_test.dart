@@ -180,9 +180,16 @@ Future<void> _shot(Directory dir, Map<String, dynamic> s) async {
     pilot?.steer();
     game.update(dt);
   }
+  // Застывшую сцену движок не перерисовывает, и последним кадром остаётся
+  // служебный кадр калибровки ориентации (красный верх, синий низ, 16:10):
+  // так 2026-10-13 вышли 7 из 8 скриншотов. Просим кадр явно.
+  game.requestRender();
+  game.update(dt);
   final cam = s['camera'] as Map<String, dynamic>?;
   if (cam != null) _reshoot(game, cam, w / h);
   final img = _frame(game);
+  expect('${img.width}x${img.height}', '${w}x$h',
+      reason: 'кадр $name не того размера — снят не кадр игры');
   final png = await img.toByteData(format: ui.ImageByteFormat.png);
   File('${dir.path}/$name.png').writeAsBytesSync(png!.buffer.asUint8List());
   File('${dir.path}/$name.json').writeAsStringSync(jsonEncode({

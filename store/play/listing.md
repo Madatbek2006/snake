@@ -4,8 +4,7 @@
 расцветок и свой цвет, время суток по часам и времена года по дате, ночью
 светлячки и огни. Рекламы, покупок и интернета в игре нет.
 
-Рекорд держится, пока открыта партия (между запусками не сохраняется), —
-поэтому в текстах о «сохранённых рекордах» не говорится.
+Рекорд сохраняется между запусками — свой для каждого размера поля.
 
 ## Русский (ru-RU)
 
@@ -26,8 +25,8 @@ Snake 3D — та самая змейка, только в трёх измере
 
 🎥 Три вида камеры
 • От третьего лица — видно змейку и весь остров.
-• Из глаз змейки — яблоко прямо перед носом.
-• Сверху — как в классической змейке.
+• Вся карта сверху — поле целиком, как в классической змейке.
+• Сверху за головой — камера летит над змейкой.
 
 🌅 Живой остров
 • День и ночь сменяются по часам твоего телефона: рассвет, день, закат, сумерки и ночь.
@@ -38,6 +37,7 @@ Snake 3D — та самая змейка, только в трёх измере
 🎨 Настрой под себя
 • Восемь расцветок змейки и свой цвет.
 • Четыре размера поля: от малого 11×11 до огромного 27×27.
+• Рекорд сохраняется — свой для каждого размера поля.
 
 ✈️ Играть можно без интернета — и на телефоне, и на планшете, и на компьютере.
 
@@ -60,8 +60,8 @@ Snake 3D is the snake game you know — now in three dimensions. Slither across 
 
 🎥 Three camera views
 • Third person — see your snake and the whole island.
-• Through the snake's eyes — the apple right in front of you.
-• From above — just like the classic snake.
+• The whole map from above — the full field, just like the classic snake.
+• From above, behind the head — the camera follows your snake.
 
 🌅 A living island
 • Day and night follow your phone's clock: dawn, day, sunset, dusk and night.
@@ -72,5 +72,6 @@ Snake 3D is the snake game you know — now in three dimensions. Slither across 
 🎨 Make it yours
 • Eight snake colors, or mix your own.
 • Four field sizes, from a small 11×11 to a huge 27×27.
+• Your best score is saved — one for each field size.
 
 ✈️ Plays offline — on your phone, tablet and computer.

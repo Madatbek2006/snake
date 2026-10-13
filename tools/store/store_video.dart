@@ -77,10 +77,10 @@ const kScenes = [
   Scene('01_intro', ['v_intro'], 'intro'),
   Scene('02_grow', ['v_grow'], 'grow'),
   // Кадры смены вида — как в scenes.py (v_views: views at 100, 200).
-  // Подпись уходит до вида из глаз: там яблоко у горизонта, ровно под ней.
+  // Подпись уходит до вида карты: там подпись легла бы на верх поля.
   Scene('03_views', ['v_views'], 'views',
       hold: 1.4,
-      labels: [(0, 0, 'third'), (0, 100, 'first'), (0, 200, 'top')]),
+      labels: [(0, 0, 'third'), (0, 100, 'map'), (0, 200, 'top')]),
   Scene('04_night', ['v_night'], 'night'),
   Scene('05_seasons', ['v_spring', 'v_autumn', 'v_winter'], 'seasons',
       labels: [(0, 0, 'spring'), (1, 0, 'autumn'), (2, 0, 'winter')]),
@@ -99,8 +99,8 @@ const kWords = {
     'skins': 'Выбери свой цвет',
     'end': 'Классическая змейка в 3D',
     'third': 'От третьего лица',
-    'first': 'Из глаз змейки',
-    'top': 'Сверху',
+    'map': 'Вся карта сверху',
+    'top': 'Сверху, за головой',
     'spring': 'Весна',
     'autumn': 'Осень',
     'winter': 'Зима',
@@ -116,8 +116,8 @@ const kWords = {
     'skins': 'Pick your color',
     'end': 'The classic snake game in 3D',
     'third': 'Third person',
-    'first': "Through the snake's eyes",
-    'top': 'From above',
+    'map': 'The whole map from above',
+    'top': 'From above, behind the head',
     'spring': 'Spring',
     'autumn': 'Autumn',
     'winter': 'Winter',
@@ -454,7 +454,7 @@ Future<void> recordScene(Recorder r, VideoForm form, String lang, Scene s,
                         ),
                       ),
                     // Подпись — над полем, в небе: середина кадра — это
-                    // змейка и яблоко (в виде из глаз яблоко ровно там).
+                    // змейка и яблоко.
                     Positioned(
                       left: 40,
                       right: 40,

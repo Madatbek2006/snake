@@ -41,8 +41,6 @@ _LONG = path((2, 1), (12, 1), (12, 3), (2, 3), (2, 5), (12, 5), (12, 13),
 # Длинная для вида сверху: зигзаг вокруг головы — весь в кадре.
 _COIL = path((1, 5), (13, 5), (13, 7), (1, 7), (1, 9), (13, 9), (13, 11),
              (3, 11), (3, 13), (8, 13))
-# Вид из глаз: голова входит в коридор между двумя частями своего тела.
-_HALL = path((9, 12), (9, 1), (5, 1), (5, 13), (7, 13), (7, 12))
 # Поворот к яблоку — для вида сверху.
 _TURN = path((3, 12), (3, 9), (6, 9), (6, 11), (10, 11), (10, 6), (7, 6))
 # Огромное поле 27×27: широкая змейка-зигзаг.
@@ -53,7 +51,7 @@ SUMMER = dict(season='summer', tod=2)
 SCENES = {
     'play':   dict(**pose(_PLAY, (7, 3)), **SUMMER, cells=15, view='third'),
     'long':   dict(**pose(_COIL, (11, 13)), **SUMMER, cells=15, view='top'),
-    'eyes':   dict(**pose(_HALL, (7, 7)), **SUMMER, cells=15, view='first'),
+    'map':    dict(**pose(_LONG, (4, 10)), **SUMMER, cells=15, view='map'),
     'top':    dict(**pose(_TURN, (5, 6)), **SUMMER, cells=15, view='top'),
     'night':  dict(**pose(_PLAY, (7, 3)), season='summer', tod=5, cells=15,
                    view='third'),
@@ -109,7 +107,7 @@ CLIPS = [
     clip('v_intro', _PLAY, (7, 3), 240, 5, cells=15, view='third'),
     clip('v_grow', _GROW, (10, 5), 240, 7, cells=15, view='top'),
     clip('v_views', _TURN, (4, 6), 300, 9, cells=15, view='third',
-         views=[dict(at=100, view='first'), dict(at=200, view='top')]),
+         views=[dict(at=100, view='map'), dict(at=200, view='top')]),
     clip('v_night', _PLAY, (7, 3), 210, 11, cells=15, view='third', tod=5),
     clip('v_spring', _PLAY, (7, 3), 85, 13, cells=15, view='third',
          season='spring'),
