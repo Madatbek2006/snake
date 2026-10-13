@@ -1,0 +1,181 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+@font-face { font-family: Rubik; src: url(Rubik.ttf); font-weight: 300 900; }
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: #000; font-family: Rubik; }
+#stage { position: absolute; inset: 0; overflow: hidden; }
+.layer { position: absolute; inset: 0; }
+#clip { width: 1920px; height: 1080px; object-fit: cover; transform-origin: 50% 50%; }
+#lcdwrap { background: #1d2418; }
+#lcd { position: absolute; left: 0; top: 0; }
+#flash { background: #fff; opacity: 0; }
+.game { color: #fff; font-weight: 900; -webkit-text-stroke: 14px #2B1A0E; paint-order: stroke fill;
+  text-shadow: 0 9px 0 #2B1A0E; letter-spacing: 1px; word-spacing: 0.12em; white-space: nowrap; }
+#head { position: absolute; left: 0; right: 0; top: 70px; text-align: center; font-size: 104px; }
+#chip { position: absolute; left: 50%; top: 222px; transform-origin: 50% 0;
+  background: #FFF7E6; border: 5px solid #B07A45; border-radius: 40px; box-shadow: 0 7px 0 #2B1A0E, 0 0 0 4px #2B1A0E;
+  color: #4A3220; font-weight: 800; font-size: 46px; padding: 8px 34px 12px; white-space: nowrap; }
+#logo { position: absolute; left: 50%; top: 60px; display: flex; align-items: flex-start; transform-origin: 50% 50%; }
+#logo .snake { font-size: 190px; color: #FFF4C7; letter-spacing: 10px; -webkit-text-stroke: 24px #2B1A0E; text-shadow: 0 14px 0 #2B1A0E; line-height: 1; }
+#logo .badge { margin: 18px 0 0 20px; transform: rotate(0.12rad); background: #184510; border-radius: 30px; padding: 8px; }
+#logo .badge div { border-radius: 23px; background: linear-gradient(#A6EE64, #52BE31); border-bottom: 10px solid #358A1F;
+  padding: 2px 26px 10px; font-size: 76px; -webkit-text-stroke: 12px #184510; text-shadow: 0 7px 0 #184510; line-height: 1.1; }
+#sub { position: absolute; left: 0; right: 0; top: 330px; text-align: center; font-size: 88px; }
+#outro { background: linear-gradient(#2F8FF0 0%, #6CC0FF 60%, #CDEBFF 100%); }
+#key { position: absolute; width: 1920px; height: 1080px; left: 0; top: 0; transform-origin: 70% 50%;
+  -webkit-mask-image: linear-gradient(90deg, transparent 18%, #000 40%); }
+#olines { position: absolute; left: 110px; top: 400px; }
+#olines div { font-size: 92px; margin-bottom: 26px; }
+#ologo { position: absolute; left: 110px; top: 150px; display: flex; align-items: flex-start; transform-origin: 0 50%; }
+#ologo .snake { font-size: 170px; color: #FFF4C7; letter-spacing: 9px; -webkit-text-stroke: 22px #2B1A0E; text-shadow: 0 13px 0 #2B1A0E; line-height: 1; }
+#ologo .badge { margin: 14px 0 0 18px; transform: rotate(0.12rad); background: #184510; border-radius: 28px; padding: 8px; }
+#ologo .badge div { border-radius: 21px; background: linear-gradient(#A6EE64, #52BE31); border-bottom: 9px solid #358A1F;
+  padding: 2px 24px 9px; font-size: 68px; -webkit-text-stroke: 11px #184510; text-shadow: 0 6px 0 #184510; line-height: 1.1; }
+</style></head>
+<body>
+<div id="stage">
+  <div class="layer" id="clipwrap"><img id="clip"></div>
+  <div class="layer" id="lcdwrap"><canvas id="lcd" width="1920" height="1080"></canvas></div>
+  <div class="layer" id="outro">
+    <img id="key" src="keyart.png">
+    <div id="ologo"><span class="game snake">SNAKE</span><div class="badge"><div class="game">3D</div></div></div>
+    <div id="olines"><div class="game" id="o1">Без рекламы.</div><div class="game" id="o2">Без покупок.</div><div class="game" id="o3">Без интернета.</div></div>
+  </div>
+  <div id="logo"><span class="game snake">SNAKE</span><div class="badge"><div class="game">3D</div></div></div>
+  <div id="sub" class="game">Та самая. Только в 3D.</div>
+  <div id="head" class="game"></div>
+  <div id="chip"></div>
+  <div class="layer" id="flash"></div>
+</div>
+<script>
+const FPS = 30;
+// Отрывки игры: [начало на шкале, папка, число кадров]
+const CLIPS = [
+  [3.0, 'intro', 105], [6.5, 'views', 135], [11.0, 'night', 90],
+  [14.0, 'spring', 30], [15.0, 'autumn', 30], [16.0, 'winter', 30],
+];
+const $ = id => document.getElementById(id);
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const ease = x => 1 - Math.pow(1 - clamp(x), 3);
+const back = x => { x = clamp(x); const c = 1.9; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+const pop = (t, t0, d = 0.35) => back((t - t0) / d);
+
+// Все кадры заранее, чтобы снимок не ждал сеть.
+const imgs = {};
+const loads = [];
+for (const [, name, n] of CLIPS) {
+  imgs[name] = [];
+  for (let i = 1; i <= n; i++) {
+    const im = new Image(); im.src = `fr/${name}/${String(i).padStart(4, '0')}.jpg`;
+    imgs[name].push(im); loads.push(im.decode());
+  }
+}
+loads.push($('key').decode());
+window.ready = Promise.all([...loads, document.fonts.load('900 100px Rubik'), document.fonts.load('800 50px Rubik')]);
+
+// ---------- экран старого телефона ----------
+const LCD = { bg: '#C7D3A8', ink: '#2B3A1F', ghost: 'rgba(43,58,31,0.07)' };
+const CELL = 60, GX = 32, GY = 18;
+// Путь змейки по клеткам: вправо, вверх, вправо — к «яблоку».
+const PATH = [];
+{ let x = 3, y = 13; const moves = 'RRRRRRRRRRUUUURRRRRRRRRRRRRRRRRR';
+  for (let i = 7; i >= 1; i--) PATH.push([x - i, y]);
+  PATH.push([x, y]);
+  for (const m of moves) { if (m === 'R') x++; else y--; PATH.push([x, y]); } }
+const APPLE = [19, 9], STEP = 0.09;
+let EAT_T = 0; for (let i = 7; i < PATH.length; i++) if (PATH[i][0] === APPLE[0] && PATH[i][1] === APPLE[1]) { EAT_T = (i - 7) * STEP; break; }
+window.EAT_T = EAT_T;
+function drawLCD(t) {
+  const c = $('lcd').getContext('2d');
+  c.fillStyle = LCD.bg; c.fillRect(0, 0, 1920, 1080);
+  for (let y = 0; y < GY; y++) for (let x = 0; x < GX; x++) { c.fillStyle = LCD.ghost; c.fillRect(x * CELL + 4, y * CELL + 4, CELL - 8, CELL - 8); }
+  const head = 7 + Math.floor(t / STEP);
+  const len = 8 + (t >= EAT_T ? 4 : 0);
+  c.fillStyle = LCD.ink;
+  for (let i = Math.max(0, head - len + 1); i <= Math.min(head, PATH.length - 1); i++) {
+    const [x, y] = PATH[i]; c.fillRect(x * CELL + 4, y * CELL + 4, CELL - 8, CELL - 8);
+  }
+  if (t < EAT_T) { const [x, y] = APPLE; const q = (CELL - 8) / 4; for (const [a, b] of [[1,0],[2,0],[0,1],[1,1],[2,1],[3,1],[0,2],[1,2],[2,2],[3,2],[1,3],[2,3]]) c.fillRect(x * CELL + 4 + a * q, y * CELL + 4 + b * q, q, q); }
+  const g = c.createRadialGradient(960, 540, 300, 960, 540, 1150);
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(30,40,20,0.35)'); c.fillStyle = g; c.fillRect(0, 0, 1920, 1080);
+  // подпись — пиксельно-тёмная, крупно
+  const a = clamp((t - 0.1) / 0.12);
+  if (a > 0) {
+    const s = 0.9 + 0.1 * back((t - 0.1) / 0.3);
+    c.save(); c.globalAlpha = a; c.translate(960, 300); c.scale(s, s);
+    c.font = '900 150px Rubik'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillStyle = LCD.ink; c.fillText('Помнишь змейку?', 0, 0); c.restore();
+  }
+}
+
+function frame(t) {
+  // Сцена 1 → 2: экран телефона наезжает на голову змейки и вспыхивает.
+  const lcd = t < 3.0;
+  $('lcdwrap').style.display = lcd ? 'block' : 'none';
+  if (lcd) {
+    drawLCD(Math.min(t, 2.55));
+    const z = Math.pow(clamp((t - 2.55) / 0.45), 2.2);
+        $('lcd').style.transformOrigin = `${PATH[Math.min(7 + Math.floor(2.55 / STEP), PATH.length - 1)][0] * CELL + 30}px ${PATH[Math.min(7 + Math.floor(2.55 / STEP), PATH.length - 1)][1] * CELL + 30}px`;
+    $('lcd').style.transform = `scale(${1 + z * 7})`;
+  }
+  const fl = t < 3.0 ? Math.pow(clamp((t - 2.7) / 0.3), 2) : 1 - ease((t - 3.0) / 0.4);
+  const fl2 = t < 17.0 ? Math.pow(clamp((t - 16.85) / 0.15), 2) * 0.85 : 0.85 * (1 - ease((t - 17.0) / 0.35));
+  $('flash').style.opacity = clamp(Math.max(fl, t > 16 ? fl2 : 0));
+
+  // Отрывки игры с «толчком» на каждой склейке.
+  let cur = null;
+  for (const c of CLIPS) if (t >= c[0]) cur = c;
+  const outro = t >= 17.0;
+  $('clipwrap').style.display = cur && !outro ? 'block' : 'none';
+  if (cur && !outro) {
+    const [t0, name, n] = cur;
+    const i = Math.min(n - 1, Math.floor((t - t0) * FPS + 1e-6));
+    if ($('clip').getAttribute('src') !== imgs[name][i].src) $('clip').src = imgs[name][i].src;
+    const k = 1.0 + 0.05 * (1 - ease((t - t0) / 0.45)) + 0.012 * (t - t0);
+    $('clip').style.transform = `scale(${k})`;
+  }
+
+  // Сцена 2: логотип и «Та самая».
+  const s2 = t >= 3.0 && t < 6.5;
+  $('logo').style.display = $('sub').style.display = s2 ? 'flex' : 'none';
+  if (s2) {
+    $('logo').style.transform = `translateX(-50%) scale(${pop(t, 3.2, 0.45)}) rotate(${(1 - ease((t - 3.2) / 0.5)) * -4}deg)`;
+    $('sub').style.display = 'block';
+    $('sub').style.opacity = clamp((t - 3.75) / 0.12);
+    $('sub').style.transform = `translateY(${(1 - ease((t - 3.75) / 0.35)) * 40}px)`;
+  }
+
+  // Заголовок и ярлык сцен 3–5.
+  let head = '', chip = '', h0 = 0, c0 = 0;
+  if (t >= 6.5 && t < 11) { head = 'Три камеры'; h0 = 6.5;
+    if (t < 7.667) { chip = 'От третьего лица'; c0 = 6.6; } else if (t < 9.333) { chip = 'Вся карта сверху'; c0 = 7.667; } else { chip = 'Сверху, за головой'; c0 = 9.333; } }
+  else if (t >= 11 && t < 14) { head = 'Ночью остров светится'; h0 = 11; chip = 'по часам твоего телефона'; c0 = 11.35; }
+  else if (t >= 14 && t < 17) { head = 'Времена года — по календарю'; h0 = 14;
+    chip = t < 15 ? 'Весна' : t < 16 ? 'Осень' : 'Зима'; c0 = t < 15 ? 14.25 : t < 16 ? 15 : 16; }
+  $('head').style.display = head ? 'block' : 'none';
+  $('chip').style.display = chip && t >= c0 ? 'block' : 'none';
+  if (head) {
+    $('head').textContent = head;
+    $('head').style.opacity = clamp((t - h0) / 0.1);
+    $('head').style.transform = `translateY(${(1 - ease((t - h0) / 0.35)) * -50}px)`;
+  }
+  if (chip && t >= c0) { $('chip').textContent = chip; $('chip').style.transform = `translateX(-50%) scale(${pop(t, c0, 0.3)})`; }
+
+  // Сцена 6: остров, логотип, «Без …».
+  $('outro').style.display = outro ? 'block' : 'none';
+  if (outro) {
+    const u = t - 17.0;
+    $('outro').style.opacity = 1;
+    $('key').style.transform = `translate(${340 - 30 * u}px, ${30 - 6 * Math.sin(u * 1.4)}px) scale(${0.98 + 0.012 * u})`;
+    $('ologo').style.transform = `scale(${pop(t, 17.15, 0.45)})`;
+    [['o1', 17.7], ['o2', 18.25], ['o3', 18.8]].forEach(([id, a]) => {
+      $(id).style.opacity = clamp((t - a) / 0.1);
+      $(id).style.transform = `translateX(${(1 - ease((t - a) / 0.35)) * -60}px)`;
+    });
+  }
+}
+window.frame = frame;
+frame(0);
+</script>
+</body></html>

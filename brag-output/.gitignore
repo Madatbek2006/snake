@@ -1,0 +1,17 @@
+# Промежуточное ролика-хвастовства — пересобирается (work/shoot.py →
+# кадры в work/fr → work/audio.mjs → work/render.mjs) и весит ~250 МБ.
+work/node_modules/
+work/shoot/
+work/fr/
+work/stills/
+work/stills_en/
+work/chk/
+work/chk2/
+work/peek/
+work/peek2/
+work/silent.mp4
+work/silent_en.mp4
+work/withaudio.mp4
+work/music.wav
+work/spec.png
+work/wave.png
