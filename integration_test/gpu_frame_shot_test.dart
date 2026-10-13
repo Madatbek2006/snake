@@ -33,7 +33,7 @@ import 'package:snake/state/model_store.dart';
 /// flutter test integration_test/gpu_frame_shot_test.dart -d macos
 /// ```
 /// Ключи (`--dart-define`):
-///   GS_VIEW=third|top|first   ракурс камеры
+///   GS_VIEW=third|top|map     ракурс камеры
 ///   GS_TAG=<имя>              суффикс имени PNG — для парных сравнений
 ///   GS_CELLS=<11|15|21|27>    сторона поля классики (своя диорама острова)
 ///   GS_SPEC=<множитель>       умножить specular ВСЕХ материалов перед кадром;
@@ -97,7 +97,7 @@ void main() {
 
     final view = switch (viewName) {
       'top' => SnakeView.topDown,
-      'first' => SnakeView.firstPerson,
+      'map' => SnakeView.map,
       _ => SnakeView.thirdPerson,
     };
 

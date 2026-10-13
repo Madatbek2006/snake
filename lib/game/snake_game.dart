@@ -443,7 +443,7 @@ class SnakeGame extends Engine3D {
   late final ValueNotifier<SnakeView> view =
       ValueNotifier<SnakeView>(_initialView);
 
-  bool get _isFirstPerson => view.value == SnakeView.firstPerson;
+  bool get _isMap => view.value == SnakeView.map;
 
   /// Рекорд за сессию.
   final ValueNotifier<int> best = ValueNotifier<int>(0);
@@ -1261,7 +1261,7 @@ class SnakeGame extends Engine3D {
       // В превью ВСЕ виды — фиксированные обзорные камеры (не следят за головой),
       // чтобы змейка явно проезжала по кадру. Ракурсы разные, чтобы виды
       // отличались: сверху — надголовный, 3-е лицо — приподнятый 3/4,
-      // 1-е лицо — низкий, почти с уровня «глаз».
+      // карта — строго сверху над всем полем.
       switch (view.value) {
         case SnakeView.topDown:
           targetEye = Vector3(0, 15.5, 4.0);
@@ -1269,18 +1269,13 @@ class SnakeGame extends Engine3D {
         case SnakeView.thirdPerson:
           targetEye = Vector3(5.0, 8.0, 12.0);
           targetLook = Vector3(0, 0.5, -0.5);
-        case SnakeView.firstPerson:
-          targetEye = Vector3(0, 3.0, 9.5);
-          targetLook = Vector3(0, 0.6, -2.0);
+        case SnakeView.map:
+          (targetEye, targetLook) = _mapCamera();
       }
     } else {
       switch (view.value) {
-        case SnakeView.firstPerson:
-          // 1-е лицо: «глаза» чуть выше центра головы. Голову в этом виде НЕ
-          // рисуем (см. _buildFrame), иначе череп закрыл бы обзор. Смотрим
-          // вперёд и заметно вниз — так видно поле и яблоки прямо по курсу.
-          targetEye = headPos + Vector3(0, 0.62, 0);
-          targetLook = targetEye + fwd * 4.0 + Vector3(0, -1.35, 0);
+        case SnakeView.map:
+          (targetEye, targetLook) = _mapCamera();
         case SnakeView.topDown:
           // Вид сверху (2.5D): высоко и круто над головой, курс — «вверх»
           // экрана; относительное управление остаётся интуитивным.
@@ -1297,29 +1292,63 @@ class SnakeGame extends Engine3D {
       }
     }
 
-    if (!_camInit) {
+    // Карта стоит на месте: никакого догоняющего хода, ни при смене вида,
+    // ни при смене размера экрана (поворот планшета, окно на ПК) — сразу
+    // на новое место, не плывя.
+    if (!_camInit || _isMap) {
       _camEye.setFrom(targetEye);
       _camLook.setFrom(targetLook);
       _camInit = true;
     } else {
       // Экспоненциальное сглаживание позиции камеры (мягкий «догоняющий» ход).
-      final kEye = _isFirstPerson ? 22.0 : 9.0;
-      final kLook = _isFirstPerson ? 24.0 : 12.0;
-      final aEye = 1 - math.exp(-dt * kEye);
-      final aLook = 1 - math.exp(-dt * kLook);
+      final aEye = 1 - math.exp(-dt * 9.0);
+      final aLook = 1 - math.exp(-dt * 12.0);
       _camEye.setFrom(_camEye + (targetEye - _camEye) * aEye);
       _camLook.setFrom(_camLook + (targetLook - _camLook) * aLook);
     }
 
     camera3d.freeEye.setFrom(_camEye);
     camera3d.freeLookAt.setFrom(_camLook);
+    // Верх кадра у карты ставит сам движок: при взгляде строго вниз это
+    // север поля (−Z), как на карте (Camera3D.viewUp).
+    _fogForView();
+  }
+
+  /// Камера карты: строго над полем, высота — чтобы всё поле с кромкой
+  /// влезло в экран при любом размере поля и любой форме экрана. Сверху
+  /// кадра остаётся место под счёт и кнопки, снизу — под подсказку.
+  (Vector3, Vector3) _mapCamera() {
+    // Полуразмер поля с кромкой (кусты, валуны вдоль края).
+    final half = math.max(_geo.halfW, _geo.halfD) + 1.6;
+    final aspect = (size.x > 1 && size.y > 1) ? size.x / size.y : 16 / 9;
+    final tanY = math.tan(graphics.fovY / 2);
+    // Поле занимает 72% высоты кадра (или ширины, если экран узкий).
+    final tanFit = tanY * math.min(1.0, aspect) * 0.72;
+    final h = half / tanFit;
+    // Счёт сверху выше подсказки снизу — поле чуть ниже середины кадра.
+    final shift = 0.03 * 2 * h * tanY;
+    _mapHeight = h;
+    return (Vector3(0, h, -shift), Vector3(0, 0, -shift));
+  }
+
+  double _mapHeight = 0;
+
+  /// Туман — даль сцены. Над картой «даль» — это высота камеры: со
+  /// стандартным туманом всё поле подёрнулось бы дымкой. Отодвигаем его за
+  /// поле, остальным видам возвращаем свой.
+  void _fogForView() {
+    final r = renderer3d;
+    if (_isMap) {
+      final start = math.max(graphics.fogStart, _mapHeight + 30);
+      r.setFog(start: start, end: math.max(graphics.fogEnd, start + 60));
+    } else if (r.fogStart != graphics.fogStart) {
+      r.setFog(start: graphics.fogStart, end: graphics.fogEnd);
+    }
   }
 
   // ── Сборка кадра (визуальные объекты) ────────────────────────────────────────
 
   void _buildFrame(double dt) {
-    // В превью камеры внешние — голову рисуем всегда (даже в «1-м лице»).
-    final fp = _isFirstPerson && !_previewMode;
     final out = <GameObject3D>[];
 
     // 1) Тело — ЕДИНОЙ «трубой» вдоль позвоночника (см. [_buildBodyTube]): тот
@@ -1339,11 +1368,11 @@ class SnakeGame extends Engine3D {
     // звеньев; иначе — процедурная змейка (труба + голова, красится по скину).
     final model = kUseRobotModel ? gSnakeModel : null;
     if (model != null) {
-      _buildRobotSnake(model, smooth, arc, headPos, fp, out);
+      _buildRobotSnake(model, smooth, arc, headPos, out);
     } else {
-      _buildBodyTube(smooth, arc, fp, out);
-      // 2) Голова — кроме вида от первого лица (иначе череп закрыл бы обзор).
-      if (!fp) _placeHead(headPos, out);
+      _buildBodyTube(smooth, arc, out);
+      // 2) Голова.
+      _placeHead(headPos, out);
     }
 
     // 3) Яблоко: слегка покачивается и вращается.
@@ -1383,7 +1412,7 @@ class SnakeGame extends Engine3D {
   /// полу (центр кольца на высоте ry); радиус — [bodyRadius] с локальным
   /// вздутием от «глотка» ([_waves]); в превью добавляется боковое «извивание».
   void _buildBodyTube(
-      List<Vector3> smooth, double arc, bool fp, List<GameObject3D> out) {
+      List<Vector3> smooth, double arc, List<GameObject3D> out) {
     // Колец меньше, чем сфер (труба — сплошная поверхность): шаг ~0.34 против
     // 0.26. Сторон 10 — при плоских (гранных) нормалях движка читается круглым.
     const ringStep = 0.34;
@@ -1456,8 +1485,7 @@ class SnakeGame extends Engine3D {
 
     final loTris = <MeshTriangle>[];
     final hiTris = <MeshTriangle>[];
-    final startRing = fp ? 2 : 0; // в 1-м лице не рисуем кольца у самой камеры
-    for (var i = startRing; i < rings - 1; i++) {
+    for (var i = 0; i < rings - 1; i++) {
       // Полоса по дуговой позиции СЕРЕДИНЫ сегмента (кольца ресемплированы
       // равномерно: s_i = arc·i/(rings−1)).
       final sMid = arc * (i + 0.5) / (rings - 1);
@@ -1474,7 +1502,7 @@ class SnakeGame extends Engine3D {
     }
     // Донышко хвоста: веер к осевому кончику, чтобы не зияла дыра (радиус мал).
     final last = rings - 1;
-    if (last > startRing) {
+    if (last > 0) {
       final dst = bandAt(arc) == 0 ? loTris : hiTris;
       final ring = ringPts[last];
       final tip = centers[last];
@@ -1692,7 +1720,7 @@ class SnakeGame extends Engine3D {
   /// длиной) → переход хвоста → шип. Каждое звено занимает свою РЕАЛЬНУЮ длину
   /// (из bounds GLB), поэтому стыки сужаются плавно, как в Blender.
   void _buildRobotSnake(SnakeModel model, List<Vector3> smooth, double arc,
-      Vector3 headPos, bool fp, List<GameObject3D> out) {
+      Vector3 headPos, List<GameObject3D> out) {
     _robotUsed = 0;
     _shadowUsed = 0;
     // Один тон на всю змейку — от головы до кончика хвоста. Кэш сбрасывает
@@ -1788,11 +1816,11 @@ class SnakeGame extends Engine3D {
       }
     }
 
-    // Голова + шея (в 1-м лице головные звенья у камеры не рисуем).
+    // Голова + шея.
     var s = 0.0;
-    if (!fp) put(model.head, _headMats!, s + endSpans[0] * 0.5);
+    put(model.head, _headMats!, s + endSpans[0] * 0.5);
     s += endSpans[0];
-    if (!fp) put(model.neck1, _neck1Mats!, s + endSpans[1] * 0.5);
+    put(model.neck1, _neck1Mats!, s + endSpans[1] * 0.5);
     s += endSpans[1];
     put(model.neck2, _neck2Mats!, s + endSpans[2] * 0.5);
     s += endSpans[2];

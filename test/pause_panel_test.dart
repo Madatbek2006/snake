@@ -20,14 +20,14 @@ void main() {
     expect(find.text('Продолжить'), findsOneWidget);
     expect(find.text('Заново'), findsOneWidget);
     expect(find.text('Меню'), findsOneWidget);
-    expect(find.text('От 1-го лица'), findsOneWidget);
+    expect(find.text('Вся карта сверху'), findsOneWidget);
     expect(find.text('От 3-го лица'), findsOneWidget);
     expect(find.text('Сверху (2.5D)'), findsOneWidget);
 
     // Смена вида применяется сразу.
-    await tester.tap(find.text('От 1-го лица'));
+    await tester.tap(find.text('Вся карта сверху'));
     await tester.pump();
-    expect(game.view.value, SnakeView.firstPerson);
+    expect(game.view.value, SnakeView.map);
     await tester.tap(find.text('От 3-го лица'));
     await tester.pump();
     expect(game.view.value, SnakeView.thirdPerson);

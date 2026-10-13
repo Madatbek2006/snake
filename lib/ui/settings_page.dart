@@ -12,7 +12,7 @@ import 'widgets.dart';
 
 const List<(SnakeView, IconData, String)> _kViewOptions = [
   (SnakeView.thirdPerson, Icons.videocam_rounded, 'От 3-го лица'),
-  (SnakeView.firstPerson, Icons.visibility_rounded, 'От 1-го лица'),
+  (SnakeView.map, Icons.map_rounded, 'Вся карта сверху'),
   (SnakeView.topDown, Icons.grid_view_rounded, 'Сверху (2.5D)'),
 ];
 

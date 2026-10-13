@@ -66,6 +66,15 @@ void main() {
 
 // ── Сцена ─────────────────────────────────────────────────────────────────────
 
+/// Вид камеры по имени из задания. Незнакомое имя — ошибка, а не «третье
+/// лицо по умолчанию»: иначе убранный вид молча снялся бы чужим.
+SnakeView _view(String name) => switch (name) {
+      'third' => SnakeView.thirdPerson,
+      'map' => SnakeView.map,
+      'top' => SnakeView.topDown,
+      _ => throw ArgumentError.value(name, 'view', 'нет такого вида камеры'),
+    };
+
 /// Игра под кадр [s]: время суток, время года, расцветка, вид, поле, змейка.
 Future<SnakeGame> _stage(Map<String, dynamic> s, int w, int h) async {
   // Время суток — как пункты настроек («Рассвет», «День»… — моменты
@@ -83,11 +92,7 @@ Future<SnakeGame> _stage(Map<String, dynamic> s, int w, int h) async {
 
   final game = SnakeGame(
     skin: kSnakeSkins[(s['skin'] as int?) ?? 0],
-    view: switch (s['view'] as String? ?? 'third') {
-      'top' => SnakeView.topDown,
-      'first' => SnakeView.firstPerson,
-      _ => SnakeView.thirdPerson,
-    },
+    view: _view(s['view'] as String? ?? 'third'),
     classicSize: (s['cells'] as int?) ?? 15,
     randomSeed: (s['seed'] as int?) ?? 1,
   );
@@ -233,11 +238,7 @@ Future<void> _clip(Directory dir, Map<String, dynamic> c) async {
     for (var f = 0; f < frames; f++) {
       for (final v in views) {
         if (v['at'] == f) {
-          game.setView(switch (v['view'] as String) {
-            'top' => SnakeView.topDown,
-            'first' => SnakeView.firstPerson,
-            _ => SnakeView.thirdPerson,
-          });
+          game.setView(_view(v['view'] as String));
         }
       }
       final turn = pilot?.steer() ?? 0;

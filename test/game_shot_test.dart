@@ -28,7 +28,7 @@ import 'package:snake/state/model_store.dart';
 /// модели света. Для GPU есть integration_test/gpu_frame_shot_test.dart.
 ///
 /// Запуск: GS_OUT=/tmp/game.png flutter test --tags bench test/game_shot_test.dart
-/// ENV: GS_VIEW=third|top|first, GS_STEPS=<кадров прогрева>, GS_RES=<высота>,
+/// ENV: GS_VIEW=third|top|map, GS_STEPS=<кадров прогрева>, GS_RES=<высота>,
 ///      GS_SPEC=<множитель specular>, GS_SHIN=<резкость блика>,
 ///      GS_SPEC_ALL=1 — навесить блик на ВСЕ материалы (проверка «жива ли
 ///      формула вообще»), GS_DART=1 — чистый Dart-путь вместо нативного (C).
@@ -44,7 +44,7 @@ void main() {
   test('game frame shot', () async {
     final view = switch (Platform.environment['GS_VIEW'] ?? 'third') {
       'top' => SnakeView.topDown,
-      'first' => SnakeView.firstPerson,
+      'map' => SnakeView.map,
       _ => SnakeView.thirdPerson,
     };
     // В приложении модель грузится ФОНОМ (main.dart), здесь ждём её явно —
