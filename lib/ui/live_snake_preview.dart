@@ -4,6 +4,7 @@ import 'package:tiny3d/engine/engine_view.dart';
 import '../game/snake_game.dart';
 import '../models/snake_skin.dart';
 import '../models/snake_view.dart';
+import 'widgets.dart';
 
 /// ============================================================================
 /// LIVE SNAKE PREVIEW — живой предпросмотр змейки сверху (та же модель, что игра)
@@ -25,6 +26,7 @@ class LiveSnakePreview extends StatefulWidget {
     this.borderRadius = 14,
     this.view = SnakeView.topDown,
     this.arena = false,
+    this.classicSize = 15,
   });
 
   final SnakeSkin skin;
@@ -38,6 +40,11 @@ class LiveSnakePreview extends StatefulWidget {
   /// Показывать арену (поле/стены). false — только змейка на чистом фоне.
   final bool arena;
 
+  /// Сторона поля арены. Окну на главной — та же, что у партии: остров в
+  /// памяти один, и окно со своим размером пересобирало бы его на каждом
+  /// переходе меню ↔ игра (секунды, с экраном загрузки).
+  final int classicSize;
+
   @override
   State<LiveSnakePreview> createState() => _LiveSnakePreviewState();
 }
@@ -47,7 +54,8 @@ class _LiveSnakePreviewState extends State<LiveSnakePreview> {
       skin: widget.skin,
       demo: true,
       demoView: widget.view,
-      demoArena: widget.arena);
+      demoArena: widget.arena,
+      classicSize: widget.classicSize);
   // Engine3DView сам зовёт engine.onRemove в своём dispose — освобождать не надо.
 
   @override
@@ -70,7 +78,17 @@ class _LiveSnakePreviewState extends State<LiveSnakePreview> {
         borderRadius: BorderRadius.circular(widget.borderRadius),
         child: ExcludeFocus(
           child: IgnorePointer(
-            child: Engine3DView(engine: _game),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // Своего экрана загрузки у окна нет — его закрывает занавес.
+                Engine3DView(
+                  engine: _game,
+                  loadingBuilder: (_, _) => const SizedBox.expand(),
+                ),
+                WorldCurtain(shown: _game.shown),
+              ],
+            ),
           ),
         ),
       ),

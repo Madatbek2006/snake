@@ -1272,8 +1272,15 @@ class SnakeGame extends Engine3D {
     }, onError: (Object _) => _skyBusy = false);
   }
 
+  /// Мир уже на экране: собран и нарисован (кадр рисуется ПОСЛЕ хода, при
+  /// отрисовке, — поэтому ждём третьего хода: два кадра уже показаны).
+  /// Пока false, интерфейс держит поверх мира занавес в цвет неба меню.
+  final ValueNotifier<bool> shown = ValueNotifier<bool>(false);
+  int _updates = 0;
+
   @override
   void update(double dt) {
+    if (!shown.value && ++_updates >= 3) shown.value = true;
     if (_kFpsLog) _logFps(dt);
     _syncPostToBackend();
     if (_ready) _tickTimeOfDay(dt);

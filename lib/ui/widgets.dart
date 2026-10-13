@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
@@ -362,6 +363,43 @@ class BouncyRoute<T> extends PageRouteBuilder<T> {
             );
           },
         );
+}
+
+/// ЗАНАВЕС ПОВЕРХ МИРА, пока тот собирается: небо меню этого часа, а
+/// когда мир нарисован ([shown]), — плавно растворяется.
+///
+/// Вместо экрана загрузки движка (тёмный, с полосой): переход из меню в
+/// партию и обратно — это смена картинки, а не «загрузка уровня». Касаний
+/// не ловит никогда.
+class WorldCurtain extends StatelessWidget {
+  const WorldCurtain({super.key, required this.shown});
+  final ValueListenable<bool> shown;
+
+  @override
+  Widget build(BuildContext context) {
+    final sky = DayLook.current().uiSky;
+    return IgnorePointer(
+      child: ValueListenableBuilder<bool>(
+        valueListenable: shown,
+        builder: (context, up, child) => AnimatedOpacity(
+          opacity: up ? 0 : 1,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOut,
+          child: child,
+        ),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [sky.top, sky.mid, sky.low],
+            ),
+          ),
+          child: const SizedBox.expand(),
+        ),
+      ),
+    );
+  }
 }
 
 /// Лента-заголовок: объёмная плашка с надписью (вешается на панель).

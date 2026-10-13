@@ -48,29 +48,24 @@ Future<List<GlbPart>?>? _island;
 Future<List<GlbPart>?> loadClassicIsland(int cells) =>
     loadSeasonalIsland(cells, Season.summer);
 
-Future<List<GlbPart>?> _loadIsland(int cells) async {
-  try {
-    final parts = <GlbPart>[];
-    for (final (name, size) in _chunks) {
-      final glb = await GlbLoader.loadAssetParts(
-          'assets/models/classic_island_${cells}_$name.glb',
-          texSize: size);
-      // ПЛОСКИЕ сетки вместо объектов-треугольников: загрузчик GLB строит
-      // меш из объекта на каждый треугольник (и семи на вершины с
-      // векторами) — остров огромного поля держал так около 40 МБ ради
-      // данных, у которых кроме координат и развёртки ничего нет. Плоский
-      // массив — те же числа, что уходят в видеокарту, без потерь.
-      for (final p in glb.parts) {
-        parts.add(GlbPart(Mesh.flat(p.mesh.gpuData), p.texture,
-            materialName: p.materialName,
-            roughness: p.roughness,
-            metallic: p.metallic));
-      }
-    }
-    return parts;
-  } catch (_) {
-    return null;
-  }
+/// Один кусок острова ([name], сторона текстуры [size]) — прочитан, сетки
+/// плоские.
+Future<List<GlbPart>> _loadChunk(int cells, String name, int size) async {
+  final glb = await GlbLoader.loadAssetParts(
+      'assets/models/classic_island_${cells}_$name.glb',
+      texSize: size);
+  // ПЛОСКИЕ сетки вместо объектов-треугольников: загрузчик GLB строит
+  // меш из объекта на каждый треугольник (и семи на вершины с
+  // векторами) — остров огромного поля держал так около 40 МБ ради
+  // данных, у которых кроме координат и развёртки ничего нет. Плоский
+  // массив — те же числа, что уходят в видеокарту, без потерь.
+  return [
+    for (final p in glb.parts)
+      GlbPart(Mesh.flat(p.mesh.gpuData), p.texture,
+          materialName: p.materialName,
+          roughness: p.roughness,
+          metallic: p.metallic),
+  ];
 }
 
 // ── Остров времени года ──────────────────────────────────────────────────────
@@ -90,25 +85,51 @@ Future<List<GlbPart>?> loadSeasonalIsland(int cells, Season season) {
   return _island = _paintIsland(cells, season);
 }
 
+/// КОНВЕЙЕР: пока кусок перекрашивается, следующий уже читается. Чтение —
+/// в основном распаковка картинок вне потока игры, перекраска — в нём, и
+/// по очереди они шли вдвое дольше (эмулятор, огромное поле зимой: 3,7 с
+/// чтения + 3,7 с перекраски). Больше ДВУХ кусков разом не держим: каждый
+/// до плоской сетки — десятки мегабайт объектов-треугольников.
 Future<List<GlbPart>?> _paintIsland(int cells, Season season) async {
-  final raw = await _loadIsland(cells);
-  if (raw == null) return null;
-  for (final p in raw) {
-    final tex = p.texture;
-    if (tex == null) continue;
-    final name = p.materialName ?? '';
-    final grass = _grassChunks.any((c) => name == 'classic_${c}_baked');
-    await paintSeasonInPlace(
-        SeasonPaintJob(tex.pixels, tex.width, tex.height,
-            grass: grass,
-            season: season,
-            // Сид — от имени куска, а не hashCode: тот от запуска к запуску
-            // не обязан совпадать, и рощи меняли бы цвета.
-            seed: name.codeUnits.fold(7, (a, c) => (a * 31 + c) & 0xFFFF)));
-    // Мипы — иначе мелкий декор вдали рябит: GLB-путь их не строит.
-    tex.generateMips();
+  Future<List<GlbPart>> load(int i) {
+    final f = _loadChunk(cells, _chunks[i].$1, _chunks[i].$2);
+    // Отказ заранее прочитанного куска — не «необработанная ошибка», пока
+    // красится текущий: его поймает свой await ниже.
+    f.ignore();
+    return f;
   }
-  return raw;
+
+  Future<List<GlbPart>>? next = load(0);
+  try {
+    final parts = <GlbPart>[];
+    for (var i = 0; i < _chunks.length; i++) {
+      final chunk = await next!;
+      next = i + 1 < _chunks.length ? load(i + 1) : null;
+      for (final p in chunk) {
+        await _paintPart(p, season);
+      }
+      parts.addAll(chunk);
+    }
+    return parts;
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<void> _paintPart(GlbPart p, Season season) async {
+  final tex = p.texture;
+  if (tex == null) return;
+  final name = p.materialName ?? '';
+  final grass = _grassChunks.any((c) => name == 'classic_${c}_baked');
+  await paintSeasonInPlace(
+      SeasonPaintJob(tex.pixels, tex.width, tex.height,
+          grass: grass,
+          season: season,
+          // Сид — от имени куска, а не hashCode: тот от запуска к запуску
+          // не обязан совпадать, и рощи меняли бы цвета.
+          seed: name.codeUnits.fold(7, (a, c) => (a * 31 + c) & 0xFFFF)));
+  // Мипы — иначе мелкий декор вдали рябит: GLB-путь их не строит.
+  tex.generateMips();
 }
 
 /// Двусторонние куски: травинки в кромке и кайме — одна грань (пара граней

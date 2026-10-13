@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:snake/game/snake_game.dart';
 import 'package:snake/models/snake_view.dart';
+import 'package:snake/state/settings_store.dart';
 import 'package:snake/ui/game_page.dart';
 
 void main() {
@@ -46,5 +47,31 @@ void main() {
     await tester.tapAt(const Offset(5, 5));
     await tester.pump();
     expect(game.paused, isFalse);
+  });
+
+  testWidgets('вид, выбранный в паузе, запоминается для следующей партии',
+      (tester) async {
+    // Жалоба владельца: «изменения вида камеры не сохраняются» — вид из
+    // паузы жил до конца партии, новая начиналась с вида из настроек.
+    gView.value = SnakeView.thirdPerson;
+    addTearDown(() => gView.value = SnakeView.thirdPerson);
+    final game = SnakeGame(view: gView.value);
+    game.paused = true;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: RememberView(
+          game: game,
+          child: Stack(children: [PausePanel(game: game)]),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('Вся карта сверху'));
+    await tester.pump();
+    expect(gView.value, SnakeView.map, reason: 'вид из паузы не сохранён');
+    // Следующая партия строится с вида из настроек — то есть с выбранного.
+    expect(SnakeGame(view: gView.value).view.value, SnakeView.map);
+    await tester.tap(find.text('Сверху (2.5D)'));
+    await tester.pump();
+    expect(gView.value, SnakeView.topDown);
   });
 }

@@ -35,15 +35,29 @@ Future<Skybox?> _loadBase(String name) async {
 
 /// Небо на вид [look]: одна панорама или смесь двух соседних. null — неба нет
 /// (не загрузилось): движок остаётся на градиенте фона, игра работает.
-Future<Environment?> skyFor(DayLook look) async {
+Future<Environment?> skyFor(DayLook look) {
   // В памяти — только панорамы этого часа (одна или две соседние): каждая
   // ~6 МБ, и за сутки их набиралось пять.
   _base.removeWhere((k, _) => k != look.skyA && k != look.skyB);
-  final a = await loadTimeSky(look.skyA);
+  // СМЕСЬ — ТОЖЕ ОДНА В ПАМЯТИ. Без этого её пересчитывали при каждой сборке
+  // мира: окно на главной, партия, снова окно — и каждый раз полтора
+  // миллиона пикселей, а сборка дольше 0,2 с показывает экран загрузки.
+  // Ключ — [DayLook.skyKey]: доля смеси в нём округлена до 1/50, тем же
+  // шагом игра обновляет небо на ходу, — глазом разница не видна.
+  final key = look.skyKey;
+  if (_mixKey == key && _mixed != null) return _mixed!;
+  _mixKey = key;
+  return _mixed = _mix(look.skyA, look.skyB, (look.skyMix * 50).round() / 50);
+}
+
+String? _mixKey;
+Future<Environment?>? _mixed;
+
+Future<Environment?> _mix(String skyA, String skyB, double t) async {
+  final a = await loadTimeSky(skyA);
   if (a == null) return null;
-  final t = look.skyMix;
   if (t <= 0.004) return Environment.skybox(a);
-  final b = await loadTimeSky(look.skyB);
+  final b = await loadTimeSky(skyB);
   if (b == null) return Environment.skybox(a);
   if (t >= 0.996) return Environment.skybox(b);
   final mixed =

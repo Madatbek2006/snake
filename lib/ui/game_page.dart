@@ -80,7 +80,9 @@ class _GamePageState extends State<GamePage> {
   @override
   Widget build(BuildContext context) {
     final k = context.ui.s;
-    return PauseOnBack(
+    return RememberView(
+      game: _game,
+      child: PauseOnBack(
       game: _game,
       live: !_showTutorial,
       child: Scaffold(
@@ -95,8 +97,14 @@ class _GamePageState extends State<GamePage> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  Engine3DView(engine: _game),
+                  // Экран загрузки движка (тёмный, с полосой) не нужен: пока
+                  // мир собирается, его закрывает занавес в цвет неба меню.
+                  Engine3DView(
+                    engine: _game,
+                    loadingBuilder: (_, _) => const SizedBox.expand(),
+                  ),
                   IgnorePointer(child: _CrashFx(game: _game)),
+                  WorldCurtain(shown: _game.shown),
                 ],
               ),
             ),
@@ -226,8 +234,40 @@ class _GamePageState extends State<GamePage> {
         ],
       ),
     ),
+    ),
     );
   }
+}
+
+/// Вид, выбранный в партии (пауза, клавиша V), — в настройки: следующая
+/// партия начнётся с него же. Раньше он жил только до конца партии, и
+/// выбранная в паузе «вся карта сверху» в новой партии сбрасывалась.
+class RememberView extends StatefulWidget {
+  const RememberView({super.key, required this.game, required this.child});
+  final SnakeGame game;
+  final Widget child;
+
+  @override
+  State<RememberView> createState() => _RememberViewState();
+}
+
+class _RememberViewState extends State<RememberView> {
+  @override
+  void initState() {
+    super.initState();
+    widget.game.view.addListener(_save);
+  }
+
+  void _save() => gView.value = widget.game.view.value;
+
+  @override
+  void dispose() {
+    widget.game.view.removeListener(_save);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class _ScorePanel extends StatelessWidget {
@@ -1239,7 +1279,10 @@ class _CrashFx extends StatefulWidget {
 }
 
 class _CrashFxState extends State<_CrashFx> with SingleTickerProviderStateMixin {
-  late final Ticker _ticker = createTicker(_tick);
+  // НЕ `late final … = createTicker(…)`: такой создаётся при первом чтении,
+  // а в партии без удара первым читал бы dispose — на снятом дереве, где
+  // createTicker падает. Тикер заводит первый удар.
+  Ticker? _ticker;
   Duration? _start;
   double _age = 0;
 
@@ -1253,9 +1296,10 @@ class _CrashFxState extends State<_CrashFx> with SingleTickerProviderStateMixin 
     if (widget.game.crash.value != null) {
       _start = null;
       _age = 0;
-      if (!_ticker.isActive) _ticker.start();
+      final t = _ticker ??= createTicker(_tick);
+      if (!t.isActive) t.start();
     } else {
-      _ticker.stop();
+      _ticker?.stop();
       setState(() => _age = 0);
     }
   }
@@ -1268,7 +1312,7 @@ class _CrashFxState extends State<_CrashFx> with SingleTickerProviderStateMixin 
   @override
   void dispose() {
     widget.game.crash.removeListener(_onCrash);
-    _ticker.dispose();
+    _ticker?.dispose();
     super.dispose();
   }
 

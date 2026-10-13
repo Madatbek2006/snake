@@ -221,22 +221,22 @@ class _MapWindow extends StatelessWidget {
           animation: Listenable.merge([gSkinIndex, gCustomHsv]),
           // Остров перекрашивается под время года при сборке сцены: сменили
           // сезон в настройках — окно собирается заново.
-          builder: (context, _) => ValueListenableBuilder<int>(
-            valueListenable: gSeason,
-            builder: (context, season, _) => ValueListenableBuilder<bool>(
-              valueListenable: _covered,
-              builder: (context, covered, _) => covered
-                  ? SizedBox(width: width - 18, height: height)
-                  : LiveSnakePreview(
-                      key: ValueKey(season),
-                      skin: currentSkin(),
-                      width: width - 18,
-                      height: height,
-                      borderRadius: 18,
-                      view: SnakeView.thirdPerson,
-                      arena: true,
-                    ),
-            ),
+          // Размер поля — тоже: окно показывает ТОТ остров, что в партии, и
+          // остров в памяти один на обоих.
+          builder: (context, _) => ListenableBuilder(
+            listenable: Listenable.merge([gSeason, gClassicSize, _covered]),
+            builder: (context, _) => _covered.value
+                ? SizedBox(width: width - 18, height: height)
+                : LiveSnakePreview(
+                    key: ValueKey((gSeason.value, gClassicSize.value)),
+                    skin: currentSkin(),
+                    width: width - 18,
+                    height: height,
+                    borderRadius: 18,
+                    view: SnakeView.thirdPerson,
+                    arena: true,
+                    classicSize: gClassicSize.value,
+                  ),
           ),
         ),
       ),
