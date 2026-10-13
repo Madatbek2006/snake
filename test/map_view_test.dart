@@ -54,20 +54,39 @@ void main() {
         expect(ndc(g, Vector3(3, 0, 0)).x, greaterThan(c.x + 0.01),
             reason: '$why: восток не справа');
 
-        // Поле с кромкой — целиком в кадре, ниже полосы счёта (верхние ~14%
-        // экрана) и выше подсказки (нижние ~8%), и при этом не крошечное.
+        // Поле с кромкой — целиком в кадре, крупное и не под счётом и
+        // кнопками в верхних углах (подсказка снизу через несколько секунд
+        // после старта уходит — низ экрана поле может занимать).
         final geo = g.geoForTest;
         final hw = geo.halfW + 1.6, hd = geo.halfD + 1.6;
-        var top = -2.0, bottom = 2.0;
+        var left = double.infinity, right = -double.infinity;
+        var top = double.infinity, bottom = -double.infinity;
         for (final (x, z) in [(-hw, -hd), (hw, -hd), (-hw, hd), (hw, hd)]) {
           final p = ndc(g, Vector3(x, 0, z));
-          expect(p.x.abs(), lessThan(0.98), reason: '$why: угол за краем');
-          if (p.y > top) top = p.y;
-          if (p.y < bottom) bottom = p.y;
+          // В точки экрана: y вниз.
+          final sx = (p.x + 1) / 2 * screen.x, sy = (1 - p.y) / 2 * screen.y;
+          if (sx < left) left = sx;
+          if (sx > right) right = sx;
+          if (sy < top) top = sy;
+          if (sy > bottom) bottom = sy;
         }
-        expect(top, lessThan(0.72), reason: '$why: поле под счётом');
-        expect(bottom, greaterThan(-0.84), reason: '$why: поле под подсказкой');
-        expect(top - bottom, greaterThan(1.2), reason: '$why: поле мелкое');
+        expect(left, greaterThan(0), reason: '$why: поле за левым краем');
+        expect(right, lessThan(screen.x), reason: '$why: поле за правым краем');
+        expect(top, greaterThan(0), reason: '$why: поле за верхним краем');
+        expect(bottom, lessThan(screen.y), reason: '$why: поле за нижним краем');
+        expect((bottom - top) / screen.y, greaterThan(0.75),
+            reason: '$why: поле мелкое');
+        // Счёт и кнопки — как в GamePage: отступ 14, кнопка 50, счёт и
+        // рекорд (~75 каждый) — в масштабе интерфейса.
+        final k = (screen.y / 400).clamp(0.9, 1.6);
+        final hudBottom = (14 + 50 + 4) * k;
+        final hudLeft = (14 + 50 + 10 + 75 + 8 + 75) * k;
+        final hudRight = screen.x - (14 + 50) * k;
+        final underHud = top < hudBottom && (left < hudLeft || right > hudRight);
+        expect(underHud, isFalse,
+            reason: '$why: поле легло под счёт или кнопку паузы '
+                '(поле ${left.round()}…${right.round()} × сверху ${top.round()}, '
+                'счёт до ${hudLeft.round()}, низ углов ${hudBottom.round()})');
 
         // Туман отодвинут за поле: иначе с высоты всё было бы в дымке.
         expect(g.renderer3d.fogStart, greaterThan(eye.y + 10), reason: why);

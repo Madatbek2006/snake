@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart'
     show ValueListenable, defaultTargetPlatform;
 import 'package:flutter/material.dart';
@@ -109,12 +111,18 @@ class _GamePageState extends State<GamePage> {
             ),
           ),
 
-          // Подсказка по управлению (снизу). Под диалогами и обучалкой её
-          // нет: на низком экране она выглядывала из-под их кнопок.
+          // Подсказка по управлению (снизу) — на старте и несколько секунд
+          // после, потом уходит: низ экрана нужен полю (на карте оно
+          // крупнее). Под диалогами и обучалкой её нет: на низком экране она
+          // выглядывала из-под их кнопок.
           if (!_showTutorial)
             ListenableBuilder(
-              listenable: Listenable.merge(
-                  [_game.pausedListenable, _game.gameOver, _game.won]),
+              listenable: Listenable.merge([
+                _game.pausedListenable,
+                _game.gameOver,
+                _game.won,
+                _game.waiting,
+              ]),
               builder: (context, _) => _game.pausedListenable.value ||
                       _game.gameOver.value ||
                       _game.won.value
@@ -124,7 +132,10 @@ class _GamePageState extends State<GamePage> {
                         alignment: Alignment.bottomCenter,
                         child: Padding(
                           padding: EdgeInsets.only(bottom: 12 * k),
-                          child: _HintBar(view: _game.view),
+                          child: _FadingHint(
+                            waiting: _game.waiting.value,
+                            child: _HintBar(view: _game.view),
+                          ),
                         ),
                       ),
                     ),
@@ -566,6 +577,58 @@ class _Buttons extends StatelessWidget {
   }
 }
 
+/// Подсказка видна, пока партия ждёт старта, и [_FadingHint.hold] после —
+/// дальше плавно уходит (новая партия — снова видна).
+class _FadingHint extends StatefulWidget {
+  const _FadingHint({required this.waiting, required this.child});
+  final bool waiting;
+  final Widget child;
+
+  static const hold = Duration(seconds: 4);
+
+  @override
+  State<_FadingHint> createState() => _FadingHintState();
+}
+
+class _FadingHintState extends State<_FadingHint> {
+  bool _shown = true;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _arm();
+  }
+
+  @override
+  void didUpdateWidget(_FadingHint old) {
+    super.didUpdateWidget(old);
+    if (old.waiting != widget.waiting) _arm();
+  }
+
+  void _arm() {
+    _timer?.cancel();
+    _shown = true;
+    if (widget.waiting) return;
+    _timer = Timer(_FadingHint.hold, () {
+      if (mounted) setState(() => _shown = false);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedOpacity(
+        opacity: _shown ? 1 : 0,
+        duration: const Duration(milliseconds: 600),
+        child: widget.child,
+      );
+}
+
 /// «Коснись экрана — поехали!» — пока партия ждёт старта; мягко дышит.
 class _StartPrompt extends StatefulWidget {
   const _StartPrompt();
@@ -589,7 +652,10 @@ class _StartPromptState extends State<_StartPrompt>
   @override
   Widget build(BuildContext context) {
     final k = context.ui.s;
-    return Center(
+    // Выше середины: змейка стоит в центре поля, и надпись не должна её
+    // закрывать.
+    return Align(
+      alignment: const Alignment(0, -0.42),
       child: AnimatedBuilder(
         animation: _c,
         builder: (context, child) => Transform.scale(

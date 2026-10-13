@@ -1481,10 +1481,14 @@ class SnakeGame extends Engine3D {
     final half = math.max(_geo.halfW, _geo.halfD) + 1.6;
     final aspect = (size.x > 1 && size.y > 1) ? size.x / size.y : 16 / 9;
     final tanY = math.tan(graphics.fovY / 2);
-    // Поле занимает 72% высоты кадра (или ширины, если экран узкий).
-    final tanFit = tanY * math.min(1.0, aspect) * 0.72;
+    // Поле — как можно крупнее: подсказка снизу уходит через несколько
+    // секунд после старта, а счёт и кнопки — в углах, мимо поля. На широком
+    // телефоне поле занимает 84% высоты кадра; на планшете (экран ближе к
+    // квадрату) счёт в углу шире — там 78%, чтобы он не лёг на поле.
+    final fill = aspect >= 1.9 ? 0.84 : 0.78;
+    final tanFit = tanY * math.min(1.0, aspect) * fill;
     final h = half / tanFit;
-    // Счёт сверху выше подсказки снизу — поле чуть ниже середины кадра.
+    // Счёт сверху выше, чем что-либо снизу, — поле чуть ниже середины.
     final shift = 0.03 * 2 * h * tanY;
     _mapHeight = h;
     return (Vector3(0, h, -shift), Vector3(0, 0, -shift));
