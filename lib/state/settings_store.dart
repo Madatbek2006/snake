@@ -87,7 +87,7 @@ void _applySeason() {
 
 /// Управление пальцем (см. [ControlScheme]).
 final ValueNotifier<ControlScheme> gControls =
-    ValueNotifier<ControlScheme>(ControlScheme.auto);
+    ValueNotifier<ControlScheme>(ControlScheme.halves);
 
 /// Способы управления, обучалку которых игрок уже видел. Сменил способ —
 /// в следующей партии ему один раз покажут, как им пользоваться.

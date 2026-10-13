@@ -8,6 +8,7 @@ import 'package:snake/game/snake_game.dart';
 import 'package:snake/models/cell.dart';
 import 'package:snake/models/controls.dart';
 import 'package:snake/models/snake_view.dart';
+import 'package:snake/state/settings_store.dart';
 import 'package:snake/ui/game_page.dart';
 
 /// ============================================================================
@@ -268,16 +269,28 @@ void main() {
       expect(g.nextDirForTest, east);
     });
 
-    testWidgets('«авто»: на карте — тап у головы, в третьем лице — половины',
+    testWidgets('по умолчанию — половины: и на карте поворот ОТ СЕБЯ',
         (t) async {
-      final g = placed(SnakeView.map, dir: east);
-      await host(t, g, ControlScheme.auto);
-      await t.tapAt(g.headOnScreen()! + const Offset(0, -90));
-      expect(g.nextDirForTest, north);
-      final g2 = placed(SnakeView.thirdPerson);
-      await host(t, g2, ControlScheme.auto);
-      await t.tapAt(const Offset(700, 200)); // правая половина
-      expect(g2.nextDirForTest, east);
+      // Владелец: «левую часть нажал — змейка идёт влево от себя». Змейка на
+      // карте ползёт вниз, к игроку: тап слева — она поворачивает налево от
+      // себя, то есть на восток (на экране — вправо), а не на запад.
+      expect(gControls.value, ControlScheme.halves);
+      final g = placed(SnakeView.map, dir: south);
+      await t.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+                width: 800, height: 400, child: ControlLayer(game: g)),
+          ),
+        ),
+      ));
+      await t.tapAt(const Offset(100, 200));
+      expect(g.nextDirForTest, east, reason: 'налево от себя');
+      final g2 = placed(SnakeView.map, dir: south);
+      await host(t, g2, ControlScheme.halves);
+      await t.tapAt(const Offset(700, 200));
+      expect(g2.nextDirForTest, west, reason: 'направо от себя');
     });
 
     testWidgets('пока мир грузится, касания мимо и без падения', (t) async {

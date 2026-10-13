@@ -29,8 +29,7 @@ class _GamePageState extends State<GamePage> {
   );
 
   // Способ управления, с которым началась партия: под него — обучалка.
-  late final ControlScheme _scheme =
-      effectiveScheme(gControls.value, _game.view.value);
+  late final ControlScheme _scheme = gControls.value;
 
   // Обучалка показывается один раз на каждый способ управления (первый
   // запуск, смена способа в настройках). Пока она на экране, змейка
@@ -202,8 +201,8 @@ bool get _desktop => switch (defaultTargetPlatform) {
     };
 
 /// Слой управления под интерфейсом партии — по способу из настроек
-/// ([ControlScheme]; «авто» — под вид камеры):
-///   • половины — тап слева/справа, поворот относительно головы;
+/// ([ControlScheme]):
+///   • половины — тап слева/справа, поворот от себя (как руль);
 ///   • у головы — тап с той стороны от головы, куда ползти;
 ///   • свайпы — куда провёл пальцем, туда и ползёт; «углом» — два поворота;
 ///   • кнопки — на карте четыре стрелки, в остальных видах два поворота.
@@ -254,8 +253,8 @@ class _ControlLayerState extends State<ControlLayer> {
         listenable: Listenable.merge([widget.controls, widget.game.view]),
         builder: (context, _) {
           final view = widget.game.view.value;
-          return switch (effectiveScheme(widget.controls.value, view)) {
-            ControlScheme.halves || ControlScheme.auto => GestureDetector(
+          return switch (widget.controls.value) {
+            ControlScheme.halves => GestureDetector(
                 behavior: HitTestBehavior.translucent,
                 onTapDown: _halves,
               ),
@@ -368,9 +367,8 @@ class _HintBar extends StatelessWidget {
           ? 'Стрелки или WASD — куда ползти   ·   V — вид   ·   P — пауза'
           : '←/→ или A/D — поворот   ·   V — вид   ·   P — пауза';
     }
-    return switch (effectiveScheme(scheme, view)) {
-      ControlScheme.halves || ControlScheme.auto =>
-        'Тап слева / справа — поворот',
+    return switch (scheme) {
+      ControlScheme.halves => 'Тап слева / справа — змейка повернёт от себя',
       ControlScheme.head => map
           ? 'Тап левее, правее, выше или ниже головы — туда и поползёт'
           : 'Тап слева / справа от головы — поворот',

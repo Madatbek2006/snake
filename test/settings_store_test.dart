@@ -34,7 +34,7 @@ void main() {
     gSkinIndex.value = 0;
     gView.value = SnakeView.thirdPerson;
     gClassicSize.value = 15;
-    gControls.value = ControlScheme.auto;
+    gControls.value = ControlScheme.halves;
     gTutorialSeen.clear();
   });
 
@@ -168,17 +168,17 @@ void main() {
 
       SharedPreferences.resetStatic();
       disableAutosaveForTest();
-      gControls.value = ControlScheme.auto;
+      gControls.value = ControlScheme.halves;
       SharedPreferences.setMockInitialValues(
           {'controls': ControlScheme.buttons.index});
       await loadSettings();
       expect(gControls.value, ControlScheme.buttons);
     });
 
-    test('незнакомый номер способа — остаётся «авто»', () async {
+    test('незнакомый номер способа — остаются половины', () async {
       SharedPreferences.setMockInitialValues({'controls': 99});
       await loadSettings();
-      expect(gControls.value, ControlScheme.auto);
+      expect(gControls.value, ControlScheme.halves);
     });
 
     test('обучалка помнится по способам, мусор в списке — мимо', () async {

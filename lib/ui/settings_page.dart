@@ -19,9 +19,9 @@ const List<(SnakeView, IconData, String)> _kViewOptions = [
 
 /// Способы управления — по порядку [ControlScheme].
 const List<(ControlScheme, IconData, String, String?)> _kControlOptions = [
-  (ControlScheme.auto, Icons.auto_awesome_rounded, 'Авто', 'под вид камеры'),
-  (ControlScheme.halves, Icons.touch_app_rounded, 'Тап слева / справа', null),
-  (ControlScheme.head, Icons.ads_click_rounded, 'Тап у головы', null),
+  (ControlScheme.halves, Icons.touch_app_rounded, 'Тап слева / справа',
+      'поворот от змейки'),
+  (ControlScheme.head, Icons.ads_click_rounded, 'Тап у головы', 'по экрану'),
   (ControlScheme.swipe, Icons.swipe_rounded, 'Свайпы', null),
   (ControlScheme.buttons, Icons.gamepad_rounded, 'Кнопки-стрелки', null),
 ];
