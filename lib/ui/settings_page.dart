@@ -357,11 +357,21 @@ class SettingsPage extends StatelessWidget {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // Слева — как играть (вид и управление рядом: способ
+                    // подстраивается под вид), справа — как выглядит. Раньше
+                    // всё, кроме цвета, шло одной левой колонкой, и до
+                    // управления на телефоне приходилось долго листать.
                     Expanded(
                       child: Column(children: [
                         camera,
                         SizedBox(height: 18 * k),
                         controls,
+                      ]),
+                    ),
+                    SizedBox(width: 20 * k),
+                    Expanded(
+                      child: Column(children: [
+                        color,
                         SizedBox(height: 18 * k),
                         size,
                         SizedBox(height: 18 * k),
@@ -370,8 +380,6 @@ class SettingsPage extends StatelessWidget {
                         season,
                       ]),
                     ),
-                    SizedBox(width: 20 * k),
-                    Expanded(child: color),
                   ],
                 )
               else ...[

@@ -438,7 +438,15 @@ class SnakeGame extends Engine3D {
   bool get paused => pausedListenable.value;
 
   @override
-  set paused(bool value) => pausedListenable.value = value;
+  set paused(bool value) {
+    // Снятие паузы в партии — не сразу ход, а снова «коснись — поехали»:
+    // паузу ставят в опасный миг, и змейка, тронувшаяся сразу, врезалась
+    // прежде, чем игрок вернул палец (поймано на эмуляторе).
+    if (!value && pausedListenable.value && waitForStart && !gameOver.value) {
+      waiting.value = true;
+    }
+    pausedListenable.value = value;
+  }
 
   /// Победа: заполнено всё поле (змейка занимает все клетки).
   final ValueNotifier<bool> won = ValueNotifier<bool>(false);

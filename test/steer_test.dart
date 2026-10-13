@@ -104,6 +104,22 @@ void main() {
       expect(g.nextDirForTest, east);
     });
 
+    test('после паузы — снова ждёт касания', () {
+      final g = waiting()..start();
+      g.togglePause();
+      g.togglePause();
+      expect(g.paused, isFalse);
+      expect(g.waiting.value, isTrue,
+          reason: 'после паузы змейка поехала сразу');
+    });
+
+    test('без ожидания (ролики, проверки) пауза не добавляет ожидания', () {
+      final g = SnakeGame()..restart();
+      g.togglePause();
+      g.togglePause();
+      expect(g.waiting.value, isFalse);
+    });
+
     test('«Заново» — снова ждёт', () {
       final g = waiting()..start();
       g.restart();
@@ -344,6 +360,21 @@ void main() {
       await host(t, g, ControlScheme.buttons);
       await t.tap(find.byKey(const ValueKey('down')));
       expect(g.nextDirForTest, south);
+    });
+
+    testWidgets('на паузе и после проигрыша кнопок нет', (t) async {
+      final g = placed(SnakeView.map);
+      await host(t, g, ControlScheme.buttons);
+      expect(find.byKey(const ValueKey('up')), findsOneWidget);
+      g.paused = true;
+      await t.pump();
+      expect(find.byKey(const ValueKey('up')), findsNothing,
+          reason: 'кнопки остались рядом с окном паузы');
+      g.paused = false;
+      g.gameOver.value = true;
+      await t.pump();
+      expect(find.byKey(const ValueKey('up')), findsNothing,
+          reason: 'кнопки остались рядом с окном проигрыша');
     });
 
     testWidgets('кнопки в третьем лице: две кнопки поворота', (t) async {

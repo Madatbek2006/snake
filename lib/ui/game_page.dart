@@ -338,9 +338,21 @@ class _ControlLayerState extends State<ControlLayer> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge(
-            [widget.controls, widget.game.view, widget.game.waiting]),
+        listenable: Listenable.merge([
+          widget.controls,
+          widget.game.view,
+          widget.game.waiting,
+          widget.game.pausedListenable,
+          widget.game.gameOver,
+          widget.game.won,
+        ]),
         builder: (context, _) {
+          final g = widget.game;
+          // Пауза, проигрыш, победа — на экране окно, игра стоит: кнопки и
+          // джойстик рядом с ним только мешали (видно на эмуляторе).
+          if (g.paused || g.gameOver.value || g.won.value) {
+            return const SizedBox.shrink();
+          }
           final controls = _controls();
           if (!widget.game.waiting.value) return controls;
           // Партия ждёт старта: первое касание только запускает — не
