@@ -160,14 +160,28 @@ void main() {
       expect(g2.nextDirForTest, south);
     });
 
-    testWidgets('тап выше и впереди головы — всё равно наверх', (t) async {
-      // Змейка быстрая, и тапают с опережением: выше-правее головы, когда
-      // она ползёт вправо. Решает сторона поперёк курса — иначе такой тап
-      // считался бы «вперёд» и терялся.
-      final g = placed(SnakeView.map, dir: east);
+    testWidgets('моё лево — лево и для змеи, даже когда она ползёт ко мне',
+        (t) async {
+      // Змейка ползёт вниз, к игроку. Её «налево» по рулю — вправо на
+      // экране; а игрок, тапнув левее головы, ждёт, что она поползёт влево.
+      final g = placed(SnakeView.map, dir: south);
       await host(t, g, ControlScheme.head);
-      await t.tapAt(g.headOnScreen()! + const Offset(150, -40));
-      expect(g.nextDirForTest, north);
+      await t.tapAt(g.headOnScreen()! + const Offset(-90, 0));
+      expect(g.nextDirForTest, west, reason: 'тап левее головы — влево');
+      final g2 = placed(SnakeView.map, dir: south);
+      await host(t, g2, ControlScheme.head);
+      await t.tapAt(g2.headOnScreen()! + const Offset(90, 0));
+      expect(g2.nextDirForTest, east, reason: 'тап правее головы — вправо');
+    });
+
+    testWidgets('тап по ходу ничего не меняет', (t) async {
+      // Ползёт влево, тап левее головы — так и ползёт. Раньше решала только
+      // сторона поперёк курса, и змейка сворачивала вверх или вниз — по
+      // тому, чуть выше или чуть ниже пришёлся палец.
+      final g = placed(SnakeView.map, dir: west);
+      await host(t, g, ControlScheme.head);
+      await t.tapAt(g.headOnScreen()! + const Offset(-120, 12));
+      expect(g.nextDirForTest, west);
     });
 
     testWidgets('тап у головы: два быстрых тапа — разворот петлёй', (t) async {

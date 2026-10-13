@@ -371,7 +371,9 @@ class _HintBar extends StatelessWidget {
     return switch (effectiveScheme(scheme, view)) {
       ControlScheme.halves || ControlScheme.auto =>
         'Тап слева / справа — поворот',
-      ControlScheme.head => 'Тап с той стороны от головы — туда и поползёт',
+      ControlScheme.head => map
+          ? 'Тап левее, правее, выше или ниже головы — туда и поползёт'
+          : 'Тап слева / справа от головы — поворот',
       ControlScheme.swipe => 'Свайп — куда ползти',
       ControlScheme.buttons =>
         map ? 'Стрелки справа — куда ползти' : 'Кнопки внизу — поворот',
