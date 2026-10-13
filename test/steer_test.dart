@@ -293,6 +293,58 @@ void main() {
       expect(g2.nextDirForTest, west, reason: 'направо от себя');
     });
 
+    testWidgets('джойстик на карте: вправо — восток, не отрывая вниз — юг',
+        (t) async {
+      final g = placed(SnakeView.map);
+      await host(t, g, ControlScheme.joystick);
+      final p = await t.startGesture(const Offset(300, 200));
+      await p.moveTo(const Offset(360, 200));
+      await t.pump();
+      expect(g.nextDirForTest, east);
+      // Палец ушёл влево-вниз ОТ ЦЕНТРА джойстика — это «вниз». Центр не
+      // переезжает за пальцем: от точки (360, 200) это было бы «влево»,
+      // то есть разворот, и поворота не случилось бы.
+      await p.moveTo(const Offset(290, 250));
+      await t.pump();
+      await p.up();
+      g.stepForTest();
+      expect(g.dirForTest, east);
+      expect(g.nextDirForTest, south);
+    });
+
+    testWidgets('джойстик: лёгкое касание без движения не поворачивает',
+        (t) async {
+      final g = placed(SnakeView.map);
+      await host(t, g, ControlScheme.joystick);
+      final p = await t.startGesture(const Offset(300, 200));
+      await p.moveTo(const Offset(310, 203));
+      await t.pump();
+      await p.up();
+      expect(g.nextDirForTest, north);
+    });
+
+    testWidgets('джойстик в третьем лице: влево — поворот налево', (t) async {
+      final g = placed(SnakeView.thirdPerson, dir: east);
+      await host(t, g, ControlScheme.joystick);
+      final p = await t.startGesture(const Offset(400, 250));
+      await p.moveTo(const Offset(320, 250));
+      await t.pump();
+      await p.up();
+      expect(g.nextDirForTest, north);
+    });
+
+    testWidgets('джойстик виден, пока палец на экране', (t) async {
+      final g = placed(SnakeView.map);
+      await host(t, g, ControlScheme.joystick);
+      expect(find.byKey(const ValueKey('joystick')), findsNothing);
+      final p = await t.startGesture(const Offset(300, 200));
+      await t.pump();
+      expect(find.byKey(const ValueKey('joystick')), findsOneWidget);
+      await p.up();
+      await t.pump();
+      expect(find.byKey(const ValueKey('joystick')), findsNothing);
+    });
+
     testWidgets('пока мир грузится, касания мимо и без падения', (t) async {
       // Камеры у игры ещё нет: тап у головы и свайп ничего не делают.
       final g = game()..size = Vector2(800, 400);
@@ -302,5 +354,20 @@ void main() {
       await t.dragFrom(const Offset(300, 200), const Offset(150, 0));
       expect(g.nextDirForTest, north);
     });
+  });
+
+  test('пояснение в настройках — под вид камеры', () {
+    // Один выбор на все виды, но работает способ по-разному: на карте
+    // стороны экрана — стороны поля, в остальных видах — повороты.
+    for (final c in ControlScheme.values) {
+      expect(controlsHelp(c, SnakeView.map), isNotEmpty);
+    }
+    expect(controlsHelp(ControlScheme.buttons, SnakeView.map),
+        isNot(controlsHelp(ControlScheme.buttons, SnakeView.thirdPerson)));
+    expect(controlsHelp(ControlScheme.joystick, SnakeView.map),
+        isNot(controlsHelp(ControlScheme.joystick, SnakeView.topDown)));
+    // Половины — «от себя» в любом виде, пояснение одно.
+    expect(controlsHelp(ControlScheme.halves, SnakeView.map),
+        controlsHelp(ControlScheme.halves, SnakeView.thirdPerson));
   });
 }

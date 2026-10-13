@@ -24,6 +24,8 @@ const List<(ControlScheme, IconData, String, String?)> _kControlOptions = [
   (ControlScheme.head, Icons.ads_click_rounded, 'Тап у головы', 'по экрану'),
   (ControlScheme.swipe, Icons.swipe_rounded, 'Свайпы', null),
   (ControlScheme.buttons, Icons.gamepad_rounded, 'Кнопки-стрелки', null),
+  (ControlScheme.joystick, Icons.control_camera_rounded, 'Джойстик',
+      'под пальцем'),
 ];
 
 /// Значки времени суток — по порядку [kTimesOfDay].
@@ -149,9 +151,9 @@ class SettingsPage extends StatelessWidget {
         CartoonPanel(
           title: 'Управление',
           ribbon: Tone.green,
-          child: ValueListenableBuilder<ControlScheme>(
-            valueListenable: gControls,
-            builder: (context, v, _) => Column(
+          child: ListenableBuilder(
+            listenable: Listenable.merge([gControls, gView]),
+            builder: (context, _) => Column(
               children: [
                 for (final o in _kControlOptions)
                   Padding(
@@ -160,10 +162,17 @@ class SettingsPage extends StatelessWidget {
                       icon: o.$2,
                       label: o.$3,
                       caption: o.$4,
-                      selected: v == o.$1,
+                      selected: gControls.value == o.$1,
                       onTap: () => gControls.value = o.$1,
                     ),
                   ),
+                // Как выбранный способ работает при выбранном виде камеры.
+                Text(
+                  controlsHelp(gControls.value, gView.value),
+                  textAlign: TextAlign.center,
+                  style: rubik(14 * k, weight: 700, color: kInkMuted,
+                      height: 1.3),
+                ),
               ],
             ),
           ),

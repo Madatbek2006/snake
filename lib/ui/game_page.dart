@@ -276,9 +276,103 @@ class _ControlLayerState extends State<ControlLayer> {
                 map: view == SnakeView.map,
                 enabled: widget.enabled,
               ),
+            ControlScheme.joystick =>
+              _Joystick(game: widget.game, enabled: widget.enabled),
           };
         },
       );
+}
+
+/// Джойстик под пальцем: где коснулся — там его центр, куда отвёл палец —
+/// туда и ползёт (по экрану, через камеру: на карте — стороны поля, в
+/// остальных видах влево/вправо — поворот). Палец можно не отрывать: увёл
+/// в другую сторону — новый поворот. Отличие от свайпа — центр не
+/// переезжает за пальцем, направление всегда считается от него.
+class _Joystick extends StatefulWidget {
+  const _Joystick({required this.game, required this.enabled});
+  final SnakeGame game;
+  final bool enabled;
+
+  @override
+  State<_Joystick> createState() => _JoystickState();
+}
+
+class _JoystickState extends State<_Joystick> {
+  Offset? _base, _knob;
+
+  /// Последняя сторона, отданная игре: пока палец в той же стороне, игру
+  /// не дёргаем.
+  Offset? _sent;
+
+  void _move(Offset at, double radius) {
+    final base = _base;
+    if (base == null) return;
+    var d = at - base;
+    if (d.distance > radius) d = d / d.distance * radius;
+    setState(() => _knob = base + d);
+    // Мёртвая зона — чтобы касание без движения не поворачивало.
+    if (!widget.enabled || d.distance < radius * 0.35) return;
+    final side = d.dx.abs() > d.dy.abs()
+        ? Offset(d.dx.sign, 0)
+        : Offset(0, d.dy.sign);
+    if (side == _sent) return;
+    _sent = side;
+    widget.game.steerScreen(side);
+  }
+
+  void _end() => setState(() => _base = _knob = _sent = null);
+
+  @override
+  Widget build(BuildContext context) {
+    final k = context.ui.s;
+    final r = 56 * k;
+    final base = _base, knob = _knob;
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (e) => setState(() {
+        _base = _knob = e.localPosition;
+        _sent = null;
+      }),
+      onPointerMove: (e) => _move(e.localPosition, r),
+      onPointerUp: (_) => _end(),
+      onPointerCancel: (_) => _end(),
+      child: Stack(children: [
+        if (base != null && knob != null) ...[
+          Positioned(
+            key: const ValueKey('joystick'),
+            left: base.dx - r,
+            top: base.dy - r,
+            child: Container(
+              width: r * 2,
+              height: r * 2,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: const Color(0x40FFFFFF),
+                border: Border.all(color: const Color(0xB3FFFFFF), width: 3),
+              ),
+            ),
+          ),
+          Positioned(
+            left: knob.dx - r * 0.45,
+            top: knob.dy - r * 0.45,
+            child: Container(
+              width: r * 0.9,
+              height: r * 0.9,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0xFF8ED2FF), Color(0xFF3F92F2)],
+                ),
+                border: Border.all(color: const Color(0xFF10306A), width: 3),
+              ),
+            ),
+          ),
+        ],
+      ]),
+    );
+  }
 }
 
 /// Кнопки управления в нижних углах. На карте — крестовина из четырёх
@@ -375,6 +469,9 @@ class _HintBar extends StatelessWidget {
       ControlScheme.swipe => 'Свайп — куда ползти',
       ControlScheme.buttons =>
         map ? 'Стрелки справа — куда ползти' : 'Кнопки внизу — поворот',
+      ControlScheme.joystick => map
+          ? 'Веди палец — змейка ползёт туда'
+          : 'Веди палец влево / вправо — поворот',
     };
   }
 

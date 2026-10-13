@@ -34,6 +34,10 @@ String _words(ControlScheme s, bool map) => switch (s) {
           ? 'Тапни левее головы змейки — она поползёт влево, правее — '
               'вправо, выше — вверх, ниже — вниз.'
           : 'Тапни слева или справа от головы змейки — она повернёт туда.',
+      ControlScheme.joystick => map
+          ? 'Коснись экрана где угодно и веди палец — змейка поползёт туда.'
+          : 'Коснись экрана где угодно и веди палец влево или вправо — '
+              'змейка повернёт.',
       ControlScheme.buttons => map
           ? 'Жми стрелки справа внизу — змейка поползёт туда.'
           : 'Жми кнопки в нижних углах: левая — поворот налево, '
@@ -86,6 +90,10 @@ class _ControlTutorialState extends State<ControlTutorial>
                       else if (widget.scheme == ControlScheme.head)
                         Positioned.fill(
                             child: _HeadDemo(phase: phase, k: k, map: widget.map))
+                      else if (widget.scheme == ControlScheme.joystick)
+                        Positioned.fill(
+                            child: _JoystickDemo(
+                                phase: phase, k: k, map: widget.map))
                       else if (widget.scheme == ControlScheme.buttons)
                         Positioned.fill(
                             child:
@@ -525,6 +533,68 @@ class _ButtonsDemo extends StatelessWidget {
           left: hand.dx - 18 * k,
           top: hand.dy - 4 * k,
           child: Transform.scale(scale: 1.0 - press * 0.12, child: _hand(k)),
+        ),
+      ]);
+    });
+  }
+}
+
+/// Джойстик: круг под пальцем, рука уводит кружок в стороны по очереди —
+/// на карте во все четыре, в других видах — влево и вправо.
+class _JoystickDemo extends StatelessWidget {
+  const _JoystickDemo({required this.phase, required this.k, required this.map});
+  final double phase;
+  final double k;
+  final bool map;
+
+  @override
+  Widget build(BuildContext context) {
+    final dirs = map
+        ? const [Offset(0, -1), Offset(1, 0), Offset(0, 1), Offset(-1, 0)]
+        : const [Offset(-1, 0), Offset(1, 0)];
+    final i = (phase * dirs.length).floor() % dirs.length;
+    final t = phase * dirs.length - (phase * dirs.length).floor();
+    final move = Curves.easeInOut.transform(
+        (t < 0.5 ? t / 0.35 : (1 - t) / 0.35).clamp(0.0, 1.0));
+    return LayoutBuilder(builder: (context, c) {
+      final r = 56 * k;
+      final base = Offset(c.maxWidth / 2, c.maxHeight * 0.66);
+      final knob = base + dirs[i] * (r * move);
+      return Stack(children: [
+        Positioned(
+          left: base.dx - r,
+          top: base.dy - r,
+          child: Container(
+            width: r * 2,
+            height: r * 2,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: const Color(0x40FFFFFF),
+              border: Border.all(color: const Color(0xB3FFFFFF), width: 3),
+            ),
+          ),
+        ),
+        Positioned(
+          left: knob.dx - r * 0.45,
+          top: knob.dy - r * 0.45,
+          child: Container(
+            width: r * 0.9,
+            height: r * 0.9,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0xFF8ED2FF), Color(0xFF3F92F2)],
+              ),
+              border: Border.all(color: const Color(0xFF10306A), width: 3),
+            ),
+          ),
+        ),
+        Positioned(
+          left: knob.dx - 18 * k,
+          top: knob.dy - 4 * k,
+          child: _hand(k),
         ),
       ]);
     });
