@@ -159,24 +159,33 @@ void main() {
   });
 
   group('управление', () {
-    test('способ сохраняется и читается', () async {
+    test('способ сохраняется ИМЕНЕМ и читается', () async {
       SharedPreferences.setMockInitialValues({});
       await loadSettings(); // подписывает автосохранение
       gControls.value = ControlScheme.swipe;
       final p = await SharedPreferences.getInstance();
-      expect(p.getInt('controls'), ControlScheme.swipe.index);
+      expect(p.getString('controlsName'), 'swipe');
 
       SharedPreferences.resetStatic();
       disableAutosaveForTest();
       gControls.value = ControlScheme.halves;
+      SharedPreferences.setMockInitialValues({'controlsName': 'buttons'});
+      await loadSettings();
+      expect(gControls.value, ControlScheme.buttons);
+    });
+
+    test('старый номер способа читается по нынешнему порядку', () async {
+      // Номер менял смысл вместе со списком; последним он показывался по
+      // нынешнему порядку — так его и читаем, а сохраняем уже именем.
       SharedPreferences.setMockInitialValues(
           {'controls': ControlScheme.buttons.index});
       await loadSettings();
       expect(gControls.value, ControlScheme.buttons);
     });
 
-    test('незнакомый номер способа — остаются половины', () async {
-      SharedPreferences.setMockInitialValues({'controls': 99});
+    test('незнакомое имя или номер — остаются половины', () async {
+      SharedPreferences.setMockInitialValues(
+          {'controlsName': 'нет такого', 'controls': 99});
       await loadSettings();
       expect(gControls.value, ControlScheme.halves);
     });

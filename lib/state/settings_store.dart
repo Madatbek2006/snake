@@ -129,6 +129,11 @@ const String _kPrefView = 'viewMode';
 /// Флаг обучалки до выбора управления: тогда был один способ — половины.
 const String _kPrefTutorial = 'tutorialSeen';
 const String _kPrefTutorialFor = 'tutorialSeenFor';
+/// Способ управления — ИМЕНЕМ, а не номером: номер молча менял смысл, когда
+/// менялся список (убрали «авто» — и сохранённые «свайпы» стали «кнопками»).
+const String _kPrefControlsName = 'controlsName';
+
+/// Номер способа из первой версии выбора — читается для переезда.
 const String _kPrefControls = 'controls';
 const String _kPrefClassicSize = 'classicSize';
 const String _kPrefTimeOfDay = 'timeOfDay';
@@ -185,8 +190,13 @@ Future<void> loadSettings() async {
     }
     final se = _read(() => p.getInt(_kPrefSeason));
     if (se != null && se >= 0 && se < kSeasons.length) gSeason.value = se;
+    final byScheme = ControlScheme.values.asNameMap();
+    final cn = _read(() => p.getString(_kPrefControlsName));
     final cm = _read(() => p.getInt(_kPrefControls));
-    if (cm != null && cm >= 0 && cm < ControlScheme.values.length) {
+    if (cn != null && byScheme[cn] != null) {
+      gControls.value = byScheme[cn]!;
+    } else if (cm != null && cm >= 0 && cm < ControlScheme.values.length) {
+      // Старый номер — по нынешнему порядку: так он и показывался последним.
       gControls.value = ControlScheme.values[cm];
     }
     gTutorialSeen.clear();
@@ -258,7 +268,8 @@ void _save() {
   p.setInt(_kPrefClassicSize, gClassicSize.value);
   p.setInt(_kPrefTimeOfDay, gTimeOfDay.value);
   p.setInt(_kPrefSeason, gSeason.value);
-  p.setInt(_kPrefControls, gControls.value.index);
+  p.setString(_kPrefControlsName, gControls.value.name);
+  p.remove(_kPrefControls);
 }
 
 /// Отмечает обучалку способа [s] пройденной (после первого показа).

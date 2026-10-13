@@ -82,6 +82,7 @@ class SnakeGame extends Engine3D {
     SnakeView demoView = SnakeView.topDown,
     this.demoArena = false,
     this.classicSize = 15,
+    this.waitForStart = false,
     int? randomSeed,
   })  : skin = skin ?? kSnakeSkins.first,
         _initialView = view,
@@ -446,9 +447,24 @@ class SnakeGame extends Engine3D {
   /// бейджа «ПАУЗА». Пока true — управление и шаг не работают.
   bool hold = false;
 
+  /// Партия начинается не сама, а с первого касания или клавиши ([start]).
+  ///
+  /// Проверка «как человек»: змейка трогалась сразу, как загрузилось поле, и
+  /// на большом поле, видном сверху, врезалась в стену за три секунды —
+  /// прежде чем игрок успевал её найти глазами. Игра включает это для
+  /// партии; демо, проверки и съёмка роликов едут сразу.
+  final bool waitForStart;
+
+  /// Ждём первого касания (см. [waitForStart]).
+  final ValueNotifier<bool> waiting = ValueNotifier<bool>(false);
+
+  /// Поехали: первое касание или клавиша.
+  void start() => waiting.value = false;
+
   /// Игра «заморожена» (не шагает, кадр статичен): проигрыш, победа, пауза
   /// или внешняя заморозка ([hold]).
-  bool get _frozen => gameOver.value || won.value || paused || hold;
+  bool get _frozen =>
+      gameOver.value || won.value || paused || hold || waiting.value;
 
   /// Текущий режим камеры. Начальное значение — из настроек ([_initialView]);
   /// клавиша V меняет его вживую в партии.
@@ -917,6 +933,7 @@ class SnakeGame extends Engine3D {
     gameOver.value = false;
     paused = false;
     won.value = false;
+    waiting.value = waitForStart; // новая партия — снова ждём касания
     _camInit = false; // камера «прилипнет» к новой голове без рывка
     _dispYaw = _yawForDir(_dir);
     _spawnApple();
@@ -1068,6 +1085,13 @@ class SnakeGame extends Engine3D {
     final result = super.onKeyEvent(event, keysPressed);
     if (event is KeyDownEvent) {
       final k = event.logicalKey;
+      // Партия ждёт старта: стрелка запускает и сразу задаёт ход (как в
+      // змейке Google), пробел — просто запускает.
+      if (waiting.value && !paused) {
+        final move = _kKeyDirs.containsKey(k);
+        if (move || k == LogicalKeyboardKey.space) start();
+        if (!move) return result;
+      }
       // На карте стрелки и WASD — стороны поля (как свайп), в остальных
       // видах ←/→ и A/D — руль.
       final abs = _isMap ? _kKeyDirs[k] : null;

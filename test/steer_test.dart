@@ -84,6 +84,49 @@ void main() {
     });
   });
 
+  group('старт по первому касанию', () {
+    // Проверка «как человек»: змейка трогалась сразу, и на большом поле,
+    // видном сверху, врезалась в стену за три секунды — игрок не успевал её
+    // найти глазами. В партии она ждёт первого касания или клавиши.
+    SnakeGame waiting() => SnakeGame(view: SnakeView.map, waitForStart: true)
+      ..restart() // в игре это делает загрузка мира
+      ..setupForTest(
+          body: const [Cell(7, 7), Cell(7, 8), Cell(7, 9)], dir: north);
+
+    test('пока ждёт — повороты не действуют, после старта — да', () {
+      final g = waiting();
+      expect(g.waiting.value, isTrue);
+      g.steer(east);
+      g.turnLeft();
+      expect(g.nextDirForTest, north, reason: 'ждущая змейка повернула');
+      g.start();
+      g.steer(east);
+      expect(g.nextDirForTest, east);
+    });
+
+    test('«Заново» — снова ждёт', () {
+      final g = waiting()..start();
+      g.restart();
+      expect(g.waiting.value, isTrue);
+    });
+
+    test('без ожидания (демо, проверки, ролики) — едет сразу', () {
+      expect((SnakeGame()..restart()).waiting.value, isFalse);
+    });
+
+    test('стрелка запускает и сразу задаёт ход', () {
+      final g = waiting();
+      g.onKeyEvent(
+          const KeyDownEvent(
+              physicalKey: PhysicalKeyboardKey.arrowRight,
+              logicalKey: LogicalKeyboardKey.arrowRight,
+              timeStamp: Duration.zero),
+          {});
+      expect(g.waiting.value, isFalse);
+      expect(g.nextDirForTest, east);
+    });
+  });
+
   group('клавиши', () {
     KeyDownEvent down(LogicalKeyboardKey k, PhysicalKeyboardKey p) =>
         KeyDownEvent(physicalKey: p, logicalKey: k, timeStamp: Duration.zero);
@@ -395,6 +438,29 @@ void main() {
       await p.up();
       await t.pump();
       expect(find.byKey(const ValueKey('joystick')), findsNothing);
+    });
+
+    testWidgets('первое касание только запускает, второе — поворачивает',
+        (t) async {
+      for (final scheme in ControlScheme.values) {
+        final g = SnakeGame(view: SnakeView.thirdPerson, waitForStart: true)
+          ..restart()
+          ..setupForTest(
+              body: const [Cell(7, 7), Cell(7, 8), Cell(7, 9)], dir: north);
+        g.size = Vector2(800, 400);
+        g.placeCameraForTest(
+            Camera3D.free(eye: Vector3.zero(), lookAt: Vector3(0, 0, -1)));
+        await host(t, g, scheme);
+        // Касание левой нижней кнопки / левой половины / слева от головы.
+        final at = scheme == ControlScheme.buttons
+            ? t.getCenter(find.byKey(const ValueKey('left')))
+            : const Offset(100, 300);
+        await t.tapAt(at);
+        await t.pump();
+        expect(g.waiting.value, isFalse, reason: '$scheme: не запустилась');
+        expect(g.nextDirForTest, north,
+            reason: '$scheme: первое касание повернуло');
+      }
     });
 
     testWidgets('пока мир грузится, касания мимо и без падения', (t) async {

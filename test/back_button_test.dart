@@ -63,4 +63,13 @@ void main() {
     expect(find.text('партия'), findsNothing);
     expect(g.paused, isFalse);
   });
+
+  testWidgets('змейка ещё не тронулась — «назад» сразу в меню', (t) async {
+    final g = SnakeGame(waitForStart: true)..restart();
+    await open(t, g);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.text('партия'), findsNothing);
+    expect(g.paused, isFalse);
+  });
 }

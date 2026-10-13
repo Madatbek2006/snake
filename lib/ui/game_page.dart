@@ -26,6 +26,7 @@ class _GamePageState extends State<GamePage> {
     skin: currentSkin(),
     view: gView.value,
     classicSize: gClassicSize.value,
+    waitForStart: true,
   );
 
   // Способ управления, с которым началась партия: под него — обучалка.
@@ -129,6 +130,17 @@ class _GamePageState extends State<GamePage> {
                     ),
             ),
 
+          // Партия ждёт первого касания — приглашение по центру.
+          if (!_showTutorial)
+            ListenableBuilder(
+              listenable:
+                  Listenable.merge([_game.waiting, _game.pausedListenable]),
+              builder: (context, _) =>
+                  _game.waiting.value && !_game.pausedListenable.value
+                      ? const IgnorePointer(child: _StartPrompt())
+                      : const SizedBox(),
+            ),
+
           // Пауза: диалог с продолжением, рестартом, меню и выбором вида.
           ValueListenableBuilder<bool>(
             valueListenable: _game.pausedListenable,
@@ -225,10 +237,12 @@ class PauseOnBack extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge(
-            [game.pausedListenable, game.gameOver, game.won]),
+            [game.pausedListenable, game.gameOver, game.won, game.waiting]),
         builder: (context, child) {
+          // Змейка ещё не тронулась — терять нечего, «назад» уводит сразу.
           final playing = live &&
               !game.paused &&
+              !game.waiting.value &&
               !game.gameOver.value &&
               !game.won.value;
           return PopScope(
@@ -313,8 +327,29 @@ class _ControlLayerState extends State<ControlLayer> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([widget.controls, widget.game.view]),
+        listenable: Listenable.merge(
+            [widget.controls, widget.game.view, widget.game.waiting]),
         builder: (context, _) {
+          final controls = _controls();
+          if (!widget.game.waiting.value) return controls;
+          // Партия ждёт старта: первое касание только запускает — не
+          // поворачивает и не жмёт кнопку под пальцем. Управление видно (кнопки,
+          // подсказка), но касания до него не доходят.
+          return Stack(children: [
+            IgnorePointer(child: controls),
+            Positioned.fill(
+              child: Listener(
+                behavior: HitTestBehavior.translucent,
+                onPointerDown: (_) {
+                  if (widget.enabled) widget.game.start();
+                },
+              ),
+            ),
+          ]);
+        },
+      );
+
+  Widget _controls() {
           final view = widget.game.view.value;
           bool on() => widget.enabled;
           return switch (widget.controls.value) {
@@ -347,8 +382,7 @@ class _ControlLayerState extends State<ControlLayer> {
             ControlScheme.joystick =>
               _Joystick(game: widget.game, enabled: widget.enabled),
           };
-        },
-      );
+  }
 }
 
 /// Джойстик под пальцем: где коснулся — там его центр, куда отвёл палец —
@@ -529,6 +563,45 @@ class _Buttons extends StatelessWidget {
         ]),
       ),
     ]);
+  }
+}
+
+/// «Коснись экрана — поехали!» — пока партия ждёт старта; мягко дышит.
+class _StartPrompt extends StatefulWidget {
+  const _StartPrompt();
+
+  @override
+  State<_StartPrompt> createState() => _StartPromptState();
+}
+
+class _StartPromptState extends State<_StartPrompt>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 1100))
+    ..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final k = context.ui.s;
+    return Center(
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (context, child) => Transform.scale(
+            scale: 1 + 0.05 * Curves.easeInOut.transform(_c.value),
+            child: child),
+        child: Text(
+          _desktop ? 'Нажми стрелку — поехали!' : 'Коснись экрана — поехали!',
+          textAlign: TextAlign.center,
+          style: gameText(30 * k),
+        ),
+      ),
+    );
   }
 }
 
