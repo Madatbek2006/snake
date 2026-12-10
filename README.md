@@ -1,68 +1,57 @@
 # Snake 3D
 
-Классическая «змейка» в **3D**, построенная поверх CPU-софт-рендер движка
-[`tiny3d`](../tiny3d). Змейка ползёт по сетке, ест яблоки и растёт; проигрыш —
-удар в стену (край поля) или в собственное тело.
+The classic snake game in 3D, built with Flutter on top of **tiny3d**, my own 3D engine.
+Crawl across a floating island, eat apples, grow longer and don't hit the edge or your own tail.
 
-Три вида камеры:
+![Flutter](https://img.shields.io/badge/Flutter-02569B?logo=flutter&logoColor=white)
+![Dart](https://img.shields.io/badge/Dart-0175C2?logo=dart&logoColor=white)
+![Platforms](https://img.shields.io/badge/Android%20·%20iOS%20·%20macOS%20·%20Windows%20·%20Linux%20·%20Web-555)
 
-- **От 3-го лица** — камера позади и выше головы, видно всю арену и тело;
-- **Вся карта сверху** — неподвижная камера строго над полем, как в
-  2D-змейке, только в 3D: поле целиком, север сверху;
-- **Сверху (2.5D)** — крутой надголовный вид, следует за головой.
+<p>
+  <img src="docs/screenshots/01_play.jpg" width="49%" alt="Third-person view">
+  <img src="docs/screenshots/03_map.jpg" width="49%" alt="Whole map from above">
+  <img src="docs/screenshots/05_night.jpg" width="49%" alt="Night with fireflies">
+  <img src="docs/screenshots/06_seasons.jpg" width="49%" alt="Seasons">
+</p>
 
-## Управление
+## Features
 
-| Действие | Клавиши | Экран |
-|---|---|---|
-| Поворот налево | `←` / `A` | тап по левой половине экрана |
-| Поворот направо | `→` / `D` | тап по правой половине экрана |
-| Сменить вид камеры (по кругу) | `V` | в настройках или в паузе |
-| Пауза | `P` / `Пробел` | кнопка ⏸ сверху справа |
-| Рестарт (после проигрыша/победы) | `R` / `Пробел` | кнопка «Заново» |
+- **Three camera views**: third person, the whole map from above (like the classic 2D snake), and a top-down camera that follows the head.
+- **A living island**: day and night follow the device clock, seasons follow the calendar (blossoms, falling leaves, snow). At night the island glows with fireflies and lights.
+- **Five control schemes**: tap left/right, tap around the head, swipes, on-screen arrows and a floating joystick. Each one adapts to the current camera, and a second turn in one step is queued.
+- **Make it yours**: eight snake colors plus a custom color, four field sizes from 11×11 to 27×27, and a best score saved for each size.
+- Works offline on phones, tablets and desktops. Keyboard support: arrows / WASD, `P` or `Space` to pause, `V` to switch the camera.
 
-Управление пальцем выбирается в настройках («Управление») — способы взяты
-у известных змеек:
+## Tech stack
 
-| Способ | Как | Откуда |
-|---|---|---|
-| Тап слева / справа (по умолчанию) | левая половина экрана — змейка поворачивает налево от себя, правая — направо от себя; в любом виде, и на карте | Snake Xenzia |
-| Тап у головы | левее головы — влево, правее — вправо, выше — вверх, ниже — вниз (по экрану) | Snake Rewind |
-| Свайпы | куда провёл пальцем, туда и ползёт; «углом» — два поворота | змейки Google |
-| Кнопки-стрелки | на карте — крестовина справа, в других видах — два поворота | ретро-клоны |
-| Джойстик | коснулся где угодно — там центр; куда ведёшь палец, туда и ползёт | Snake.io |
+| Area | Used |
+|---|---|
+| UI | Flutter, custom HUD and menus, responsive layouts for phone / tablet / desktop |
+| 3D | [tiny3d](#engine): scene graph, cameras, lighting, fog, glTF models |
+| Rendering | CPU software rasterizer: native C through `dart:ffi` on desktop and mobile, WebAssembly on the web, pure Dart fallback |
+| State and storage | Small store classes (`lib/state`), `shared_preferences` |
+| Tests | Unit, widget and integration tests (29 test files) |
 
-Выбор один на все виды, а способ сам подстраивается под камеру: на карте
-стороны экрана — стороны поля, в остальных видах влево/вправо — поворот
-(экран переводится в стороны поля самой камерой). Под списком в настройках
-строчка поясняет, как выбранный способ работает при выбранном виде.
-Второй поворот за один шаг («вправо и сразу вниз») встаёт в очередь.
-Сменил способ — в следующей партии один раз покажут, как им пользоваться.
+## Project structure
 
-На клавиатуре выбор не нужен: на карте `↑` `↓` `←` `→` и `W` `A` `S` `D` —
-стороны поля, в остальных видах `←`/`→` и `A`/`D` — руль.
+```
+lib/
+├── game/     # SnakeGame (extends Engine3D), arena builder, seasons, time of day, night effects
+├── models/   # grid cells, levels, skins, camera views, control schemes
+├── state/    # settings, audio, sky and model stores
+└── ui/       # home, game, settings, splash screen, control tutorial
+```
 
-Отладка движка (унаследовано от `tiny3d`): `F1` — каркас, `F2` — AABB,
-`G` — затенение (плоское/Гуро), `B` — отсечение задних граней.
+## Engine
 
-## Как запустить
+The game runs on **tiny3d**, a reusable 3D engine for Flutter that I am building in a separate
+repository. It is connected as a path dependency (`tiny3d: path: ../tiny3d`) and is not public yet,
+so this repository cannot be built on its own for now.
+
+## Run
 
 ```bash
 flutter pub get
-
-# Десктоп (нативный C-растеризатор через FFI):
-flutter run -d macos          # или -d windows / -d linux
-
-# Веб (тот же растеризатор в WebAssembly):
-flutter run -d chrome
+flutter run -d macos     # or windows / linux / chrome / an Android or iOS device
+flutter test
 ```
-
-## Что внутри
-
-- `lib/snake_game.dart` — вся игра: `SnakeGame extends Engine3D`. Дискретное
-  движение по сетке с плавной интерполяцией сегментов, две камеры (свободный
-  режим `Camera3D.free`), поедание/рост/столкновения, победа при заполнении поля.
-- `lib/main.dart` — Flutter-обвязка: `Engine3DView` + HUD (счёт, рекорд,
-  экраны паузы / проигрыша / победы, экранные кнопки).
-
-Движок подключён path-зависимостью в `pubspec.yaml` (`tiny3d: path: ../tiny3d`).
